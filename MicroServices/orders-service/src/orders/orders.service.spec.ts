@@ -167,10 +167,10 @@ describe('OrdersService', () => {
       pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
     });
 
-    expect(ordersRepository.findManyForCliente).toHaveBeenCalledWith(clienteId, 1, 20);
-    expect(ordersRepository.findManyForVendedor).toHaveBeenCalledWith(vendedorId, 1, 20);
+    expect(ordersRepository.findManyForCliente).toHaveBeenCalledWith(clienteId, 1, 20, undefined);
+    expect(ordersRepository.findManyForVendedor).toHaveBeenCalledWith(vendedorId, 1, 20, undefined);
     expect(vendedorProfileResolver.resolveVendedorIdByAuthUserId).toHaveBeenCalledWith(vendedorId);
-    expect(ordersRepository.findMany).toHaveBeenCalledWith(1, 20);
+    expect(ordersRepository.findMany).toHaveBeenCalledWith(1, 20, undefined);
   });
 
   it('narrows vendedor order list to a single cliente when clienteUserId is provided', async () => {
@@ -181,7 +181,45 @@ describe('OrdersService', () => {
       pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
     });
 
-    expect(ordersRepository.findManyForVendedorCliente).toHaveBeenCalledWith(vendedorId, 'cliente-user-1', 1, 20);
+    expect(ordersRepository.findManyForVendedorCliente).toHaveBeenCalledWith(vendedorId, 'cliente-user-1', 1, 20, undefined);
+  });
+
+  it('propagates estado through every role list path', async () => {
+    ordersRepository.findManyForCliente.mockResolvedValue({ orders: [], total: 0 });
+    ordersRepository.findManyForVendedor.mockResolvedValue({ orders: [], total: 0 });
+    ordersRepository.findMany.mockResolvedValue({ orders: [], total: 0 });
+
+    await service.list(clienteUser(), 1, 20, undefined, OrderEstado.ENTREGADO);
+    await service.list(vendedorUser(), 1, 20, undefined, OrderEstado.ENTREGADO);
+    await service.list(superAdminUser(), 1, 20, 'ignored-cliente', OrderEstado.ENTREGADO);
+
+    expect(ordersRepository.findManyForCliente).toHaveBeenCalledWith(clienteId, 1, 20, OrderEstado.ENTREGADO);
+    expect(ordersRepository.findManyForVendedor).toHaveBeenCalledWith(vendedorId, 1, 20, OrderEstado.ENTREGADO);
+    expect(ordersRepository.findMany).toHaveBeenCalledWith(1, 20, OrderEstado.ENTREGADO);
+    expect(ordersRepository.findManyForVendedorCliente).not.toHaveBeenCalled();
+  });
+
+  it('combines estado and clienteUserId on the vendedor-cliente path', async () => {
+    ordersRepository.findManyForVendedorCliente.mockResolvedValue({ orders: [], total: 0 });
+
+    await service.list(vendedorUser(), 2, 10, 'cliente-user-1', OrderEstado.CANCELADO);
+
+    expect(ordersRepository.findManyForVendedorCliente).toHaveBeenCalledWith(
+      vendedorId,
+      'cliente-user-1',
+      2,
+      10,
+      OrderEstado.CANCELADO,
+    );
+  });
+
+  it('keeps clienteUserId vendedor-only when a cliente passes it', async () => {
+    ordersRepository.findManyForCliente.mockResolvedValue({ orders: [], total: 0 });
+
+    await service.list(clienteUser(), 1, 20, 'otro-cliente', OrderEstado.PENDIENTE);
+
+    expect(ordersRepository.findManyForCliente).toHaveBeenCalledWith(clienteId, 1, 20, OrderEstado.PENDIENTE);
+    expect(ordersRepository.findManyForVendedorCliente).not.toHaveBeenCalled();
   });
 
   it('lists all vendedor orders without a cliente filter when clienteUserId is absent', async () => {
@@ -192,7 +230,7 @@ describe('OrdersService', () => {
       pagination: { page: 1, limit: 20, total: 1, totalPages: 1 },
     });
 
-    expect(ordersRepository.findManyForVendedor).toHaveBeenCalledWith(vendedorId, 1, 20);
+    expect(ordersRepository.findManyForVendedor).toHaveBeenCalledWith(vendedorId, 1, 20, undefined);
   });
 
   it('resolves vendedor AUTH_USER.id to domain vendedorId before vendedor reads when identities differ', async () => {
@@ -210,7 +248,7 @@ describe('OrdersService', () => {
     });
 
     expect(vendedorProfileResolver.resolveVendedorIdByAuthUserId).toHaveBeenCalledWith('auth-user-1');
-    expect(ordersRepository.findManyForVendedor).toHaveBeenCalledWith('domain-vendedor-1', 1, 20);
+    expect(ordersRepository.findManyForVendedor).toHaveBeenCalledWith('domain-vendedor-1', 1, 20, undefined);
   });
 
   it('enriches vendedor order lists with server-resolved cliente names in one batch', async () => {

@@ -523,6 +523,19 @@ const SHARED_SCHEMAS: Record<string, Schema> = {
     updatedAt: str('ISO 8601'),
   }, ['id', 'pedidoNumero', 'clienteId', 'vendedorId', 'items', 'totalSinIva', 'iva', 'total', 'estado', 'metodoPago', 'direccion', 'createdAt', 'updatedAt']),
 
+  OrderListResponseV2: obj({
+    id: str('ID del pedido (ORDER.id, UUID)'),
+    pedidoNumero: str('Número de pedido legible, único por vendedor'),
+    estado: str('Estado del pedido: pendiente | confirmado | en_camino | entregado | cancelado | vencido'),
+    total: { type: 'number', description: 'Total a cobrar' },
+    clienteNombre: str('Nombre del cliente, resuelto por el servicio'),
+    clienteApellido: str('Apellido del cliente, resuelto por el servicio'),
+    vendedorId: str('ID del perfil del vendedor (VENDEDOR.id) que atiende el pedido'),
+    vendedorNombre: str('Nombre del vendedor, resuelto por el servicio'),
+    vendedorEmpresa: str('Empresa del vendedor, resuelta por el servicio'),
+    createdAt: str('ISO 8601'),
+  }, ['id', 'pedidoNumero', 'estado', 'total', 'vendedorId', 'createdAt']),
+
   UpdateOrderStatusRequest: obj({
     id: str('ID del pedido (ORDER.id). Es el `id` de cada elemento devuelto por orders/list'),
     estado: str('Nuevo estado: pendiente | confirmado | en_camino | entregado | cancelado | vencido. El servicio rechaza transiciones inválidas'),
@@ -745,6 +758,13 @@ const ORDER_ID_PARAM_DOC =
   'ID del pedido (ORDER.id, UUID). Es el campo `id` de cada elemento de `GET /api/v1/orders/list`' +
   ' y de la respuesta de `POST /api/v1/orders/create`. No es un VENDEDOR.id ni el `sub` del JWT.';
 
+const ORDER_ESTADO_PARAM_DOC =
+  'Filtra por estado del pedido: pendiente | confirmado | en_camino | entregado | cancelado | vencido.';
+
+const ORDER_CLIENTE_USER_ID_PARAM_DOC =
+  'Filtra los pedidos de un cliente específico: es el AUTH_USER.id del cliente (el `sub` de su JWT), NO CLIENTE.id.' +
+  ' Solo aplica al rol `vendedor`; `cliente` y `super_admin` lo ignoran.';
+
 const ORDER_TRACKING_ID_PARAM_DOC =
   'Identificador del comando asíncrono (`trackingId`), con forma de UUID. Es el `trackingId` devuelto' +
   ' por `POST /api/v1/orders/create`, NO el `id` del pedido. Solo `super_admin` y el cliente dueño' +
@@ -882,7 +902,7 @@ const ACTIONS_DOC: Record<string, ActionDoc> = {
   'brands.delete': { summary: 'Desactivar marca', description: 'Baja lógica idempotente: la marca se marca con `activo: false` y la respuesta es `{ "deactivated": true }`. La fila NO se elimina, deja de aparecer en brands.list y los productos vinculados quedan ocultos del catálogo normal mientras la marca esté inactiva. El `vendedorId` no se envía: se resuelve del JWT.', method: 'delete', queryParams: ['id'], paramDocs: { id: BRAND_ID_PARAM_DOC }, responseSchema: 'DeactivatedResponse', roles: ['vendedor'] },
   'brands.reactivate': { summary: 'Reactivar marca', description: 'El vendedor restaura una marca propia desactivada. El `vendedorId` no se envía: se resuelve del JWT. Falla con conflicto si ya existe otra marca activa con el mismo nombre.', method: 'patch', queryParams: ['id'], paramDocs: { id: BRAND_ID_PARAM_DOC }, responseSchema: 'MarcaResponse', roles: ['vendedor'] },
 
-  'orders.list': { summary: 'Listar pedidos', description: 'No acepta filtros: el alcance lo define el rol del token. `cliente` ve sus propios pedidos, `vendedor` los del perfil de vendedor resuelto desde el token, `super_admin` los de todos. Sin paginación.', method: 'get', responseSchema: 'OrderResponse', isArray: true },
+  'orders.list': { summary: 'Listar pedidos', description: 'Lista pedidos paginados; el alcance lo define el rol del token. `cliente` ve sus propios pedidos, `vendedor` los del perfil de vendedor resuelto desde el token, `super_admin` los de todos. Acepta los filtros opcionales `estado` y `clienteUserId`; `clienteUserId` es exclusivo de `vendedor` y espera el AUTH_USER.id del cliente, no CLIENTE.id. `total` y `totalPages` reflejan los filtros aplicados.', method: 'get', queryParams: ['page', 'limit', 'clienteUserId', 'estado'], optionalQueryParams: ['page', 'limit', 'clienteUserId', 'estado'], paramDocs: { clienteUserId: ORDER_CLIENTE_USER_ID_PARAM_DOC, estado: ORDER_ESTADO_PARAM_DOC }, responseSchema: 'OrderListResponseV2', isArray: true, paginated: true },
   'orders.get_by_id': { summary: 'Obtener pedido por ID', description: 'El `id` viaja por query string. Solo el cliente dueño, el vendedor que atiende el pedido o `super_admin` pueden leerlo.', method: 'get', queryParams: ['id'], paramDocs: { id: ORDER_ID_PARAM_DOC }, responseSchema: 'OrderResponse' },
   'orders.create': { summary: 'Crear pedido async', description: '**Requiere el header `Idempotency-Key`** (ver el campo de arriba) y un `vendedorId` que sea un proveedor seleccionado por este cliente. Ignora cualquier `userId` del body: la identidad sale del JWT. Responde `202` con el seguimiento del comando, NO con el pedido; el resultado real se consulta en orders/job-status usando el `trackingId`.', method: 'post', headerParams: ['Idempotency-Key'], bodySchema: 'CreateOrderRequest', bodyExample: { vendedorId: 'c1a2b3d4-5e6f-4071-8293-a4b5c6d7e8f9', metodoPago: 'contra_entrega', direccion: { calle: 'Av. Corrientes', numero: '1234', pisoDepto: '3B', barrio: 'Balvanera', ciudad: 'Buenos Aires', provincia: 'Buenos Aires', codigoPostal: 'C1084' }, observaciones: 'Dejar en la puerta' }, responseSchema: 'AsyncAcceptedResponse', roles: ['cliente'] },
   'orders.job_status': { summary: 'Consultar estado de pedido async', description: 'El parámetro `id` es el `trackingId` del comando, NO el `id` del pedido.', method: 'get', queryParams: ['id'], paramDocs: { id: ORDER_TRACKING_ID_PARAM_DOC }, responseSchema: 'OrderJobStatusResponse' },

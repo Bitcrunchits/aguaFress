@@ -103,11 +103,11 @@ export interface OrdersRepository {
   findOrderCommandByTrackingId(trackingId: string): Promise<OrderCommandJobRecord | null>;
   updateOrderCommandJobStatus(input: UpdateOrderCommandJobStatusInput): Promise<OrderCommandJobRecord | null>;
   findById(orderId: string): Promise<OrderRecord | null>;
-  findMany(page: number, limit: number): Promise<PaginatedOrders>;
-  findManyForCliente(clienteUserId: string, page: number, limit: number): Promise<PaginatedOrders>;
-  findManyForVendedor(vendedorId: string, page: number, limit: number): Promise<PaginatedOrders>;
+  findMany(page: number, limit: number, estado?: OrderEstado): Promise<PaginatedOrders>;
+  findManyForCliente(clienteUserId: string, page: number, limit: number, estado?: OrderEstado): Promise<PaginatedOrders>;
+  findManyForVendedor(vendedorId: string, page: number, limit: number, estado?: OrderEstado): Promise<PaginatedOrders>;
   /** Vendedor orders scoped to a single cliente (AUTH_USER.id), for the purchase-history view. */
-  findManyForVendedorCliente(vendedorId: string, clienteUserId: string, page: number, limit: number): Promise<PaginatedOrders>;
+  findManyForVendedorCliente(vendedorId: string, clienteUserId: string, page: number, limit: number, estado?: OrderEstado): Promise<PaginatedOrders>;
   updateStatus(orderId: string, previous: OrderEstado, next: OrderEstado, notes?: string): Promise<OrderRecord>;
 }
 
@@ -253,22 +253,8 @@ export class PrismaOrdersRepository implements OrdersRepository {
     return order === null ? null : mapOrder(order);
   }
 
-  async findMany(page: number, limit: number): Promise<PaginatedOrders> {
-    const [orders, total] = await Promise.all([
-      this.prisma.order.findMany({
-        include: ORDER_WITH_ITEMS,
-        orderBy: { created_at: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-      this.prisma.order.count(),
-    ]);
-
-    return { orders: orders.map(mapOrder), total };
-  }
-
-  async findManyForCliente(clienteUserId: string, page: number, limit: number): Promise<PaginatedOrders> {
-    const where: Prisma.OrderWhereInput = { usuario_id: clienteUserId };
+  async findMany(page: number, limit: number, estado?: OrderEstado): Promise<PaginatedOrders> {
+    const where = estadoFilter(estado);
 
     const [orders, total] = await Promise.all([
       this.prisma.order.findMany({
@@ -284,18 +270,36 @@ export class PrismaOrdersRepository implements OrdersRepository {
     return { orders: orders.map(mapOrder), total };
   }
 
-  async findManyForVendedor(vendedorId: string, page: number, limit: number): Promise<PaginatedOrders> {
-    return this.findManyForVendedorScoped(vendedorId, undefined, page, limit);
+  async findManyForCliente(clienteUserId: string, page: number, limit: number, estado?: OrderEstado): Promise<PaginatedOrders> {
+    const where: Prisma.OrderWhereInput = { usuario_id: clienteUserId, ...estadoFilter(estado) };
+
+    const [orders, total] = await Promise.all([
+      this.prisma.order.findMany({
+        where,
+        include: ORDER_WITH_ITEMS,
+        orderBy: { created_at: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.order.count({ where }),
+    ]);
+
+    return { orders: orders.map(mapOrder), total };
   }
 
-  async findManyForVendedorCliente(vendedorId: string, clienteUserId: string, page: number, limit: number): Promise<PaginatedOrders> {
-    return this.findManyForVendedorScoped(vendedorId, clienteUserId, page, limit);
+  async findManyForVendedor(vendedorId: string, page: number, limit: number, estado?: OrderEstado): Promise<PaginatedOrders> {
+    return this.findManyForVendedorScoped(vendedorId, undefined, page, limit, estado);
   }
 
-  private async findManyForVendedorScoped(vendedorId: string, clienteUserId: string | undefined, page: number, limit: number): Promise<PaginatedOrders> {
+  async findManyForVendedorCliente(vendedorId: string, clienteUserId: string, page: number, limit: number, estado?: OrderEstado): Promise<PaginatedOrders> {
+    return this.findManyForVendedorScoped(vendedorId, clienteUserId, page, limit, estado);
+  }
+
+  private async findManyForVendedorScoped(vendedorId: string, clienteUserId: string | undefined, page: number, limit: number, estado?: OrderEstado): Promise<PaginatedOrders> {
     const where: Prisma.OrderWhereInput = {
       vendedor_id: vendedorId,
       ...(clienteUserId ? { usuario_id: clienteUserId } : {}),
+      ...estadoFilter(estado),
     };
 
     const [orders, total] = await Promise.all([
@@ -403,6 +407,10 @@ function mapOrderCommandJob(job: Prisma.OrderCommandJobGetPayload<object>): Orde
 
 function cleanUpdateInput<T extends Record<string, unknown>>(input: T): Partial<T> {
   return Object.fromEntries(Object.entries(input).filter((entry) => entry[1] !== undefined)) as Partial<T>;
+}
+
+function estadoFilter(estado: OrderEstado | undefined): Prisma.OrderWhereInput {
+  return estado === undefined ? {} : { estado };
 }
 
 function calculateTotal(items: readonly CreateOrderItemInput[]): number {

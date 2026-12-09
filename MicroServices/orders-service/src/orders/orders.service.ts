@@ -62,6 +62,7 @@ export class OrdersService {
     page = 1,
     limit = DEFAULT_LIMIT,
     clienteUserId?: string,
+    estado?: OrderEstado,
   ): Promise<PaginatedResponse<OrderListResponseV2>> {
     const safePage = normalizePage(page);
     const safeLimit = clampLimit(limit);
@@ -71,19 +72,19 @@ export class OrdersService {
 
     if (user.role === UserRole.CLIENTE) {
       // clienteUserId filter is vendedor-only: a cliente always lists their own orders.
-      const result = await this.ordersRepository.findManyForCliente(user.userId, safePage, safeLimit);
+      const result = await this.ordersRepository.findManyForCliente(user.userId, safePage, safeLimit, estado);
       orders = result.orders;
       total = result.total;
     } else if (user.role === UserRole.VENDEDOR) {
       const vendedorId = await this.resolveDomainVendedorId(user);
       const result = clienteUserId === undefined
-        ? await this.ordersRepository.findManyForVendedor(vendedorId, safePage, safeLimit)
-        : await this.ordersRepository.findManyForVendedorCliente(vendedorId, clienteUserId, safePage, safeLimit);
+        ? await this.ordersRepository.findManyForVendedor(vendedorId, safePage, safeLimit, estado)
+        : await this.ordersRepository.findManyForVendedorCliente(vendedorId, clienteUserId, safePage, safeLimit, estado);
       orders = result.orders;
       total = result.total;
     } else if (user.role === UserRole.SUPER_ADMIN) {
       // clienteUserId filter is vendedor-only: super-admin always lists all orders.
-      const result = await this.ordersRepository.findMany(safePage, safeLimit);
+      const result = await this.ordersRepository.findMany(safePage, safeLimit, estado);
       orders = result.orders;
       total = result.total;
     } else {

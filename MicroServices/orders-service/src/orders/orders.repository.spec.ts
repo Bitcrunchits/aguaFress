@@ -156,6 +156,78 @@ describe('PrismaOrdersRepository', () => {
     expect(result.total).toBe(1);
   });
 
+  it('applies estado to the super-admin list where and count', async () => {
+    const findMany = jest.fn().mockResolvedValue([prismaOrder({ estado: OrderEstado.ENTREGADO })]);
+    const count = jest.fn().mockResolvedValue(1);
+    const repository = new PrismaOrdersRepository({ order: { findMany, count } } as unknown as PrismaService);
+
+    const result = await repository.findMany(2, 10, OrderEstado.ENTREGADO);
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { estado: OrderEstado.ENTREGADO },
+      orderBy: { created_at: 'desc' },
+      skip: 10,
+      take: 10,
+    }));
+    expect(count).toHaveBeenCalledWith({ where: { estado: OrderEstado.ENTREGADO } });
+    expect(result.total).toBe(1);
+  });
+
+  it('omits estado from the super-admin list where when absent', async () => {
+    const findMany = jest.fn().mockResolvedValue([prismaOrder({})]);
+    const count = jest.fn().mockResolvedValue(1);
+    const repository = new PrismaOrdersRepository({ order: { findMany, count } } as unknown as PrismaService);
+
+    await repository.findMany(1, 20);
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {} }));
+    expect(count).toHaveBeenCalledWith({ where: {} });
+  });
+
+  it('applies estado to the cliente list where and count', async () => {
+    const findMany = jest.fn().mockResolvedValue([prismaOrder({})]);
+    const count = jest.fn().mockResolvedValue(1);
+    const repository = new PrismaOrdersRepository({ order: { findMany, count } } as unknown as PrismaService);
+
+    const result = await repository.findManyForCliente(clienteId, 1, 20, OrderEstado.PENDIENTE);
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { usuario_id: clienteId, estado: OrderEstado.PENDIENTE },
+    }));
+    expect(count).toHaveBeenCalledWith({ where: { usuario_id: clienteId, estado: OrderEstado.PENDIENTE } });
+    expect(result.total).toBe(1);
+  });
+
+  it('applies estado to the vendedor list where and count', async () => {
+    const findMany = jest.fn().mockResolvedValue([prismaOrder({})]);
+    const count = jest.fn().mockResolvedValue(1);
+    const repository = new PrismaOrdersRepository({ order: { findMany, count } } as unknown as PrismaService);
+
+    const result = await repository.findManyForVendedor(vendedorId, 1, 20, OrderEstado.CANCELADO);
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { vendedor_id: vendedorId, estado: OrderEstado.CANCELADO },
+    }));
+    expect(count).toHaveBeenCalledWith({ where: { vendedor_id: vendedorId, estado: OrderEstado.CANCELADO } });
+    expect(result.total).toBe(1);
+  });
+
+  it('combines estado with cliente usuario_id on the vendedor-cliente list', async () => {
+    const findMany = jest.fn().mockResolvedValue([prismaOrder({})]);
+    const count = jest.fn().mockResolvedValue(1);
+    const repository = new PrismaOrdersRepository({ order: { findMany, count } } as unknown as PrismaService);
+
+    const result = await repository.findManyForVendedorCliente(vendedorId, clienteId, 1, 20, OrderEstado.EN_CAMINO);
+
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { vendedor_id: vendedorId, usuario_id: clienteId, estado: OrderEstado.EN_CAMINO },
+    }));
+    expect(count).toHaveBeenCalledWith({
+      where: { vendedor_id: vendedorId, usuario_id: clienteId, estado: OrderEstado.EN_CAMINO },
+    });
+    expect(result.total).toBe(1);
+  });
+
   it('throws controlled request exception when updated order disappears after guarded update', async () => {
     const tx = transactionClient(1);
     tx.order.findUnique.mockResolvedValue(null);

@@ -8,6 +8,7 @@ import {
   parseConfirmOrderRequest,
   parseCreateOrderRequest,
   parseUpdateOrderStatusRequest,
+  readOptionalOrderEstadoQuery,
   readPositiveIntQuery,
   type OrderResponse,
   type OrderResponseV2,
@@ -29,9 +30,10 @@ export class OrdersController {
     // clienteUserId is the AUTH_USER.id of the target cliente (JWT `sub`), NOT
     // CLIENTE.id — same V1-compat identity as OrderResponse.clienteId.
     const clienteUserId = readOptionalQueryString(payload.query?.clienteUserId);
+    const estado = readOptionalOrderEstadoQuery(payload.query?.estado);
     const page = readPositiveIntQuery(payload.query?.page, 1);
     const limit = readPositiveIntQuery(payload.query?.limit, 20);
-    return this.ordersService.list(user, page, limit, clienteUserId);
+    return this.ordersService.list(user, page, limit, clienteUserId, estado);
   }
 
   @MessagePattern('orders.get_by_id')

@@ -89,7 +89,7 @@ describe('OrdersController', () => {
     await controller.cancel(authenticatedPayload({ body: { id: 'order-1', motivo: 'customer requested' } }));
     await controller.confirm(authenticatedPayload({ body: { id: 'order-1' } }));
 
-    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 1, 20, undefined);
+    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 1, 20, undefined, undefined);
     expect(service.getById).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1');
     expect(service.updateStatus).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1', OrderEstado.EN_CAMINO, 'on route');
     expect(service.cancel).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1', 'customer requested');
@@ -104,19 +104,55 @@ describe('OrdersController', () => {
       1,
       20,
       'cliente-user-1',
+      undefined,
     );
+  });
+
+  it('passes estado query filter to list', async () => {
+    await controller.list(authenticatedPayload({ query: { estado: OrderEstado.CONFIRMADO } }));
+
+    expect(service.list).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'jwt-user' }),
+      1,
+      20,
+      undefined,
+      OrderEstado.CONFIRMADO,
+    );
+  });
+
+  it('passes estado and clienteUserId query filters together', async () => {
+    await controller.list(authenticatedPayload({ query: { estado: OrderEstado.EN_CAMINO, clienteUserId: 'cliente-user-1' } }));
+
+    expect(service.list).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'jwt-user' }),
+      1,
+      20,
+      'cliente-user-1',
+      OrderEstado.EN_CAMINO,
+    );
+  });
+
+  it('treats an empty estado query value as absent', async () => {
+    await controller.list(authenticatedPayload({ query: { estado: '   ' } }));
+
+    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 1, 20, undefined, undefined);
+  });
+
+  it('rejects an invalid estado query value', () => {
+    expect(() => controller.list(authenticatedPayload({ query: { estado: 'desconocido' } }))).toThrow(BadRequestException);
+    expect(service.list).not.toHaveBeenCalled();
   });
 
   it('lists orders with default pagination when page/limit/clienteUserId are absent', async () => {
     await controller.list(authenticatedPayload());
 
-    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 1, 20, undefined);
+    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 1, 20, undefined, undefined);
   });
 
   it('passes page and limit query values to list', async () => {
     await controller.list(authenticatedPayload({ query: { page: '3', limit: '50' } }));
 
-    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 3, 50, undefined);
+    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 3, 50, undefined, undefined);
   });
 
   it('rejects a non-numeric page query value', async () => {
