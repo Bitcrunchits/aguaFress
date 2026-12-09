@@ -57,7 +57,9 @@ pnpm --filter @agua/gateway test
 ## Progress
 
 - Rama: `fix/orders-list-estado-filter` desde `main`.
-- Estado: implementado y verificado.
+- Estado: implementado, verificado y commiteado.
+- Commit: `cba850f` — `feat(orders): add estado filter to orders list`.
+- Review: GGA `STATUS: PASSED` (deepseek-v4-pro).
 - Ruta: delegated writer.
 - TDD: no configurado; tests obligatorios junto al código.
 - Verificación 2026-12-08:
