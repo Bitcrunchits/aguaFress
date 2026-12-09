@@ -51,22 +51,12 @@ const SHARED_SCHEMAS: Record<string, Schema> = {
     longitude: { type: 'number', description: 'Longitud' },
   }, ['calle', 'numero', 'ciudad']),
 
-  PaginationRequest: obj({
-    page: { type: 'integer', description: 'Número de página' },
-    limit: { type: 'integer', description: 'Items por página' },
-  }),
-
   PaginationResponse: obj({
     page: { type: 'integer' },
     limit: { type: 'integer' },
     total: { type: 'integer' },
     totalPages: { type: 'integer' },
   }, ['page', 'limit', 'total', 'totalPages']),
-
-  PaginatedResponse: obj({
-    data: { type: 'array', items: {} },
-    pagination: ref('#/components/schemas/PaginationResponse'),
-  }, ['data', 'pagination']),
 
   ErrorResponse: obj({
     statusCode: { type: 'integer' },
@@ -689,14 +679,6 @@ Un id en la ruta que no sea un UUID se rechaza con \`Invalid entity ID in URL pa
 
 Un vendedor puede restaurar una categoría o marca con \`categories.reactivate\` / \`brands.reactivate\`. Un \`super_admin\` puede auditar categorías inactivas con \`GET /api/v1/categories/list-inactive\`; los demás roles no ven ese inventario inactivo. La base usa índices únicos parciales sobre filas activas, así que una fila inactiva no bloquea crear otra activa con el mismo nombre. El \`onDelete: SetNull\` de la base solo se aplicaría a un borrado físico, que estas acciones no hacen.`;
 
-function inferMethod(action: string, actionName: string): HttpMethod {
-  // Explicit method from action registry
-  if (actionName.startsWith('create') || actionName.startsWith('register')) return 'post';
-  if (actionName.startsWith('login') || actionName.startsWith('refresh') || actionName.startsWith('validate')) return 'post';
-  if (actionName.startsWith('update') || actionName.startsWith('change') || actionName.startsWith('deactivate') || actionName.startsWith('reassign')) return 'patch';
-  return 'get';
-}
-
 // ─── Action documentation metadata ─────────────────────────────
 
 interface ActionDoc {
@@ -948,7 +930,7 @@ export class OpenApiSpecService {
         const pathParamsSuffix = doc.pathParams?.length ? `/{${doc.pathParams.join('/}{')}}` : '';
         const path = `/api/v1/${service}/${actionName}${pathParamsSuffix}`;
         const method = doc.method;
-        const operation = this.buildOperation(tcpPattern, mapping, doc, tagName);
+        const operation = this.buildOperation(mapping, doc, tagName);
 
         if (!paths[path]) paths[path] = {};
         paths[path][method] = operation;
@@ -983,7 +965,6 @@ export class OpenApiSpecService {
   }
 
   private buildOperation(
-    tcpPattern: string,
     mapping: ActionMapping,
     doc: ActionDoc,
     tagName: string,

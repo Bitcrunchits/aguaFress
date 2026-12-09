@@ -54,6 +54,10 @@ pnpm --filter @agua/orders-service test
 pnpm --filter @agua/gateway test
 ```
 
+## Follow-ups
+
+- [x] Limpiar deuda preexistente detectada por GGA en `openapi-spec.service.ts`: `inferMethod()` sin uso, parámetro `tcpPattern` sin uso y schemas `PaginationRequest` / `PaginatedResponse` sin referencia.
+
 ## Progress
 
 - Rama: `fix/orders-list-estado-filter` desde `main`.
