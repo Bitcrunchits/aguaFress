@@ -68,6 +68,25 @@ export interface UpdateProductRequest {
   marcaId?: string;
 }
 
+// ─── Ajuste de stock ───
+
+export interface AdjustStockItem {
+  productoId: string;
+  /** Positive quantity to decrement from current stock. */
+  cantidad: number;
+}
+
+export interface AdjustStockRequest {
+  items: AdjustStockItem[];
+}
+
+export interface AdjustStockResponse {
+  items: {
+    productoId: string;
+    stock: number;
+  }[];
+}
+
 // ─── Filtros y búsqueda ───
 
 export interface ProductListFilters extends PaginationRequest {

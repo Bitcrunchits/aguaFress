@@ -53,7 +53,7 @@ describe('ProductsTcpController (integración con TcpPayloadAdapter real)', () =
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ProductsTcpController],
       providers: [
-        TcpPayloadAdapter, // real, no mockeado: valida DTOs y roles de verdad
+        TcpPayloadAdapter, // real, no mockeado: valida DTOs de verdad
         { provide: ProductsService, useValue: mockProductsService },
         { provide: VENDEDOR_PROFILE_RESOLVER_PORT, useValue: mockVendedorResolver },
         { provide: CLIENTE_VENDEDOR_RESOLVER_PORT, useValue: mockClienteVendedorResolver },

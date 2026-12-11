@@ -7,17 +7,26 @@ import { TcpVendedorProfileResolverAdapter } from '../common/usuario-client/tcp-
 import { CLIENTE_VENDEDOR_RESOLVER_PORT } from '../common/usuario-client/cliente-vendedor-resolver.port';
 import { TcpClienteVendedorResolverAdapter } from '../common/usuario-client/tcp-cliente-vendedor-resolver.adapter';
 import { ProductsModule } from '../products/products.module';
+import { StockModule } from '../products/stock.module';
 import { CategoriesModule } from '../categories/categories.module';
 import { ProductsTcpController } from './products-tcp.controller';
 import { CategoriesTcpController } from './categories-tcp.controller';
 import { ProductsUploadTcpController } from './upload-tcp.controller';
+import { StockTcpController } from './stock-tcp.controller';
 import { TcpPayloadAdapter } from './tcp-payload-adapter.service';
+import { VendedorTcpGuard } from './vendedor-tcp.guard';
 
 @Module({
-  imports: [CommonModule, UploadModule, UsuarioClientModule, ProductsModule, CategoriesModule],
-  controllers: [ProductsTcpController, CategoriesTcpController, ProductsUploadTcpController],
+  imports: [CommonModule, UploadModule, UsuarioClientModule, ProductsModule, StockModule, CategoriesModule],
+  controllers: [
+    ProductsTcpController,
+    StockTcpController,
+    CategoriesTcpController,
+    ProductsUploadTcpController,
+  ],
   providers: [
     TcpPayloadAdapter,
+    VendedorTcpGuard,
     { provide: VENDEDOR_PROFILE_RESOLVER_PORT, useClass: TcpVendedorProfileResolverAdapter },
     { provide: CLIENTE_VENDEDOR_RESOLVER_PORT, useClass: TcpClienteVendedorResolverAdapter },
   ],

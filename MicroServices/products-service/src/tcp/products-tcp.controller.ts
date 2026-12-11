@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, ForbiddenException, Inject, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Controller, Inject, NotFoundException } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import { UserRole } from '@agua/contracts';
 import { ProductsService } from '../products/products.service';
