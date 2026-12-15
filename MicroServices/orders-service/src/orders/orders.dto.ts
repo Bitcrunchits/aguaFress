@@ -145,6 +145,18 @@ export function readPositiveIntQuery(value: string | undefined, fallback: number
   return parsed;
 }
 
+export function readOptionalOrderEstadoQuery(value: string | undefined): OrderEstado | undefined {
+  if (value === undefined || value.trim() === '') {
+    return undefined;
+  }
+
+  if (!Object.values(OrderEstado).includes(value as OrderEstado)) {
+    throw new BadRequestException('Query parameter estado must be a valid order status');
+  }
+
+  return value as OrderEstado;
+}
+
 function readMetodoPago(record: Record<string, unknown>, key: string): MetodoPago.CONTRA_ENTREGA {
   const value = record[key];
   if (value !== MetodoPago.CONTRA_ENTREGA) {

@@ -10,8 +10,11 @@ import {
   DEFAULT_LIMIT,
   MAX_LIMIT,
   ORDERS_REPOSITORY_PORT,
+  ORDERS_REPOSITORY_V2_PORT,
   type OrderRecord,
   type OrdersRepository,
+  type OrdersRepositoryV2,
+  type PaginatedOrders,
 } from './orders.repository';
 import type { CreateOrderRequest, OrderResponse, OrderResponseV2 } from './orders.dto';
 import { toOrderListResponseV2, toOrderResponse } from './orders.mapper';
@@ -28,6 +31,13 @@ type OrdersServiceRepository = Pick<OrdersRepository,
   | 'updateStatus'
 >;
 
+type OrdersServiceFilteredRepository = Pick<OrdersRepositoryV2,
+  | 'findManyFiltered'
+  | 'findManyForClienteFiltered'
+  | 'findManyForVendedorFiltered'
+  | 'findManyForVendedorClienteFiltered'
+>;
+
 @Injectable()
 export class OrdersService {
   constructor(
@@ -37,6 +47,7 @@ export class OrdersService {
     @Inject(VENDEDOR_PROFILE_RESOLVER_PORT) private readonly vendedorProfileResolver: VendedorProfileResolverPort,
     @Inject(SCOPED_CLIENTE_PROFILE_RESOLVER_PORT) private readonly clienteProfileResolver: ScopedClienteProfileResolverPort,
     @Inject(VENDEDOR_PROFILE_NAMES_RESOLVER_PORT) private readonly vendedorProfileNamesResolver: VendedorProfileNamesResolverPort,
+    @Inject(ORDERS_REPOSITORY_V2_PORT) private readonly ordersRepositoryV2: OrdersServiceFilteredRepository,
   ) {}
 
   async create(user: TcpAuthenticatedUser, request: CreateOrderRequest): Promise<OrderResponse> {
@@ -68,6 +79,7 @@ export class OrdersService {
     page = 1,
     limit = DEFAULT_LIMIT,
     clienteUserId?: string,
+    estado?: OrderEstado,
   ): Promise<PaginatedResponse<OrderListResponseV2>> {
     const safePage = normalizePage(page);
     const safeLimit = clampLimit(limit);
@@ -77,19 +89,19 @@ export class OrdersService {
 
     if (user.role === UserRole.CLIENTE) {
       // clienteUserId filter is vendedor-only: a cliente always lists their own orders.
-      const result = await this.ordersRepository.findManyForCliente(user.userId, safePage, safeLimit);
+      const result = await this.listForCliente(user.userId, safePage, safeLimit, estado);
       orders = result.orders;
       total = result.total;
     } else if (user.role === UserRole.VENDEDOR) {
       const vendedorId = await this.resolveDomainVendedorId(user);
       const result = clienteUserId === undefined
-        ? await this.ordersRepository.findManyForVendedor(vendedorId, safePage, safeLimit)
-        : await this.ordersRepository.findManyForVendedorCliente(vendedorId, clienteUserId, safePage, safeLimit);
+        ? await this.listForVendedor(vendedorId, safePage, safeLimit, estado)
+        : await this.listForVendedorCliente(vendedorId, clienteUserId, safePage, safeLimit, estado);
       orders = result.orders;
       total = result.total;
     } else if (user.role === UserRole.SUPER_ADMIN) {
       // clienteUserId filter is vendedor-only: super-admin always lists all orders.
-      const result = await this.ordersRepository.findMany(safePage, safeLimit);
+      const result = await this.listAll(safePage, safeLimit, estado);
       orders = result.orders;
       total = result.total;
     } else {
@@ -114,6 +126,37 @@ export class OrdersService {
         totalPages: Math.ceil(total / safeLimit) || 0,
       },
     };
+  }
+
+  /** estado absent uses the original list contract; estado present uses the V2 filtered contract. */
+  private listAll(page: number, limit: number, estado: OrderEstado | undefined): Promise<PaginatedOrders> {
+    return estado === undefined
+      ? this.ordersRepository.findMany(page, limit)
+      : this.ordersRepositoryV2.findManyFiltered(page, limit, estado);
+  }
+
+  private listForCliente(clienteUserId: string, page: number, limit: number, estado: OrderEstado | undefined): Promise<PaginatedOrders> {
+    return estado === undefined
+      ? this.ordersRepository.findManyForCliente(clienteUserId, page, limit)
+      : this.ordersRepositoryV2.findManyForClienteFiltered(clienteUserId, page, limit, estado);
+  }
+
+  private listForVendedor(vendedorId: string, page: number, limit: number, estado: OrderEstado | undefined): Promise<PaginatedOrders> {
+    return estado === undefined
+      ? this.ordersRepository.findManyForVendedor(vendedorId, page, limit)
+      : this.ordersRepositoryV2.findManyForVendedorFiltered(vendedorId, page, limit, estado);
+  }
+
+  private listForVendedorCliente(
+    vendedorId: string,
+    clienteUserId: string,
+    page: number,
+    limit: number,
+    estado: OrderEstado | undefined,
+  ): Promise<PaginatedOrders> {
+    return estado === undefined
+      ? this.ordersRepository.findManyForVendedorCliente(vendedorId, clienteUserId, page, limit)
+      : this.ordersRepositoryV2.findManyForVendedorClienteFiltered(vendedorId, clienteUserId, page, limit, estado);
   }
 
   /** @internal Use OrderConfirmationService.confirm() for PENDIENTE→CONFIRMADO with stock decrement. */

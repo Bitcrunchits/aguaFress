@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, NotFoundExc
 import { MetodoPago, OrderEstado, UserRole } from '@agua/contracts';
 import type { ProductSnapshot, ScopedProductCatalogPort, StockAdjustmentPort } from '../products/product-catalog.port';
 import type { CartRecord } from '../cart/cart.repository';
-import type { OrderRecord, OrdersRepository } from './orders.repository';
+import type { OrderRecord, OrdersRepository, OrdersRepositoryV2 } from './orders.repository';
 import { OrdersService } from './orders.service';
 import { OrderConfirmationService, ConfirmResultStatus } from './order-confirmation.service';
 import type { ConfirmationOrderPort } from './order-confirmation.repository.port';
@@ -100,6 +100,12 @@ describe('OrdersService', () => {
     | 'findManyForVendedorCliente'
     | 'updateStatus'
   >>;
+  let ordersRepositoryV2: jest.Mocked<Pick<OrdersRepositoryV2,
+    | 'findManyFiltered'
+    | 'findManyForClienteFiltered'
+    | 'findManyForVendedorFiltered'
+    | 'findManyForVendedorClienteFiltered'
+  >>;
   let productCatalog: jest.Mocked<ScopedProductCatalogPort>;
   let vendedorProfileResolver: jest.Mocked<VendedorProfileResolverPort>;
   let clienteProfileResolver: jest.Mocked<ScopedClienteProfileResolverPort>;
@@ -115,6 +121,12 @@ describe('OrdersService', () => {
       findManyForVendedor: jest.fn(),
       findManyForVendedorCliente: jest.fn(),
       updateStatus: jest.fn(),
+    };
+    ordersRepositoryV2 = {
+      findManyFiltered: jest.fn(),
+      findManyForClienteFiltered: jest.fn(),
+      findManyForVendedorFiltered: jest.fn(),
+      findManyForVendedorClienteFiltered: jest.fn(),
     };
     productCatalog = {
       getSnapshot: jest.fn(),
@@ -138,6 +150,7 @@ describe('OrdersService', () => {
       vendedorProfileResolver,
       clienteProfileResolver,
       vendedorProfileNamesResolver,
+      ordersRepositoryV2,
     );
 
     jest.clearAllMocks();
@@ -250,6 +263,9 @@ describe('OrdersService', () => {
     expect(ordersRepository.findManyForVendedor).toHaveBeenCalledWith(vendedorId, 1, 20);
     expect(vendedorProfileResolver.resolveVendedorIdByAuthUserId).toHaveBeenCalledWith(vendedorId);
     expect(ordersRepository.findMany).toHaveBeenCalledWith(1, 20);
+    expect(ordersRepositoryV2.findManyForClienteFiltered).not.toHaveBeenCalled();
+    expect(ordersRepositoryV2.findManyForVendedorFiltered).not.toHaveBeenCalled();
+    expect(ordersRepositoryV2.findManyFiltered).not.toHaveBeenCalled();
   });
 
   it('narrows vendedor order list to a single cliente when clienteUserId is provided', async () => {
@@ -261,6 +277,50 @@ describe('OrdersService', () => {
     });
 
     expect(ordersRepository.findManyForVendedorCliente).toHaveBeenCalledWith(vendedorId, 'cliente-user-1', 1, 20);
+  });
+
+  it('propagates estado through every role list path', async () => {
+    ordersRepositoryV2.findManyForClienteFiltered.mockResolvedValue({ orders: [], total: 0 });
+    ordersRepositoryV2.findManyForVendedorFiltered.mockResolvedValue({ orders: [], total: 0 });
+    ordersRepositoryV2.findManyFiltered.mockResolvedValue({ orders: [], total: 0 });
+
+    await service.list(clienteUser(), 1, 20, undefined, OrderEstado.ENTREGADO);
+    await service.list(vendedorUser(), 1, 20, undefined, OrderEstado.ENTREGADO);
+    await service.list(superAdminUser(), 1, 20, 'ignored-cliente', OrderEstado.ENTREGADO);
+
+    expect(ordersRepositoryV2.findManyForClienteFiltered).toHaveBeenCalledWith(clienteId, 1, 20, OrderEstado.ENTREGADO);
+    expect(ordersRepositoryV2.findManyForVendedorFiltered).toHaveBeenCalledWith(vendedorId, 1, 20, OrderEstado.ENTREGADO);
+    expect(ordersRepositoryV2.findManyFiltered).toHaveBeenCalledWith(1, 20, OrderEstado.ENTREGADO);
+    expect(ordersRepositoryV2.findManyForVendedorClienteFiltered).not.toHaveBeenCalled();
+    expect(ordersRepository.findManyForCliente).not.toHaveBeenCalled();
+    expect(ordersRepository.findManyForVendedor).not.toHaveBeenCalled();
+    expect(ordersRepository.findMany).not.toHaveBeenCalled();
+    expect(ordersRepository.findManyForVendedorCliente).not.toHaveBeenCalled();
+  });
+
+  it('combines estado and clienteUserId on the vendedor-cliente path', async () => {
+    ordersRepositoryV2.findManyForVendedorClienteFiltered.mockResolvedValue({ orders: [], total: 0 });
+
+    await service.list(vendedorUser(), 2, 10, 'cliente-user-1', OrderEstado.CANCELADO);
+
+    expect(ordersRepositoryV2.findManyForVendedorClienteFiltered).toHaveBeenCalledWith(
+      vendedorId,
+      'cliente-user-1',
+      2,
+      10,
+      OrderEstado.CANCELADO,
+    );
+    expect(ordersRepository.findManyForVendedorCliente).not.toHaveBeenCalled();
+  });
+
+  it('keeps clienteUserId vendedor-only when a cliente passes it', async () => {
+    ordersRepositoryV2.findManyForClienteFiltered.mockResolvedValue({ orders: [], total: 0 });
+
+    await service.list(clienteUser(), 1, 20, 'otro-cliente', OrderEstado.PENDIENTE);
+
+    expect(ordersRepositoryV2.findManyForClienteFiltered).toHaveBeenCalledWith(clienteId, 1, 20, OrderEstado.PENDIENTE);
+    expect(ordersRepositoryV2.findManyForVendedorClienteFiltered).not.toHaveBeenCalled();
+    expect(ordersRepository.findManyForVendedorCliente).not.toHaveBeenCalled();
   });
 
   it('lists all vendedor orders without a cliente filter when clienteUserId is absent', async () => {

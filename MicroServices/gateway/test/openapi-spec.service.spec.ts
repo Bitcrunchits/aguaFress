@@ -145,12 +145,19 @@ interface SpecRequestBody {
   content: Record<string, SpecMediaType>;
 }
 
+interface SpecSchemaNode {
+  $ref?: string;
+  type?: string;
+  properties?: Record<string, SpecSchemaNode>;
+  items?: SpecSchemaNode;
+}
+
 interface SpecOperation {
   summary?: string;
   description?: string;
   parameters?: SpecParameter[];
   requestBody?: SpecRequestBody;
-  responses?: Record<string, { content?: Record<string, { schema?: { $ref?: string } }> }>;
+  responses?: Record<string, { content?: Record<string, { schema?: SpecSchemaNode }> }>;
 }
 
 interface SpecSchema {
@@ -259,14 +266,34 @@ describe('OpenApiSpecService order lifecycle documentation', () => {
     expect(orderResponse.required).not.toContain('observaciones');
   });
 
-  it('documents orders list as scoped by role with no filters', () => {
+  it('documents orders list filters, pagination, and the V2 list response schema', () => {
     const spec = generateSpec();
     const list = operationAt(spec, '/api/v1/orders/list', 'get');
+    const schemas = (spec.components as {
+      schemas: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+    }).schemas;
 
-    expect(list.parameters).toBeUndefined();
+    expect(list.parameters?.map(parameter => parameter.name)).toEqual(
+      expect.arrayContaining(['page', 'limit', 'clienteUserId', 'estado']),
+    );
+    expect(parameterOf(list, 'estado').description).toContain('pendiente');
+    expect(parameterOf(list, 'clienteUserId').description).toContain('AUTH_USER.id');
     expect(list.description).toContain('cliente');
     expect(list.description).toContain('vendedor');
     expect(list.description).toContain('super_admin');
+
+    const listSchema = list.responses?.['200']?.content?.['application/json']?.schema;
+
+    expect(listSchema?.properties?.data?.items?.$ref).toBe('#/components/schemas/OrderListResponseV2');
+    expect(listSchema?.properties?.pagination?.$ref).toBe('#/components/schemas/PaginationResponse');
+
+    expect(schemas.OrderListResponseV2.required).toEqual(
+      expect.arrayContaining(['id', 'pedidoNumero', 'estado', 'total', 'vendedorId', 'createdAt']),
+    );
+    expect(Object.keys(schemas.OrderListResponseV2.properties ?? {}).sort()).toEqual([
+      'clienteApellido', 'clienteNombre', 'createdAt', 'estado', 'id', 'pedidoNumero',
+      'total', 'vendedorEmpresa', 'vendedorId', 'vendedorNombre',
+    ]);
   });
 
   it('separates the order id from the async tracking id on job-status', () => {
