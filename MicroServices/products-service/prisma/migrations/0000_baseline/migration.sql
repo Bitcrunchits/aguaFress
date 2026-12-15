@@ -34,8 +34,6 @@ CREATE TABLE "PRODUCTO" (
     "stock" INTEGER NOT NULL DEFAULT 0,
     "activo" BOOLEAN NOT NULL DEFAULT true,
     "mostrar_precio" BOOLEAN NOT NULL DEFAULT true,
-    "porcentaje_iva" DECIMAL(5,2) NOT NULL DEFAULT 21.00,
-    "porcentaje_impuestos" DECIMAL(5,2) NOT NULL DEFAULT 0.00,
     "vendedor_id" UUID NOT NULL,
     "categoria_id" UUID,
     "marca_id" UUID,
