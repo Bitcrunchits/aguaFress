@@ -2,10 +2,19 @@
 .git
 
 # Dependencies / build output
+# NOTE: Docker's patternmatcher anchors bare names, so `node_modules` alone
+# does NOT exclude MicroServices/*/node_modules or packages/*/node_modules.
+# Nested workspace node_modules/dist must be excluded explicitly, otherwise
+# COPY <service> overwrites the container's fresh pnpm symlinks with stale
+# host symlinks pointing at peer-suite variants absent from the image.
 node_modules
+**/node_modules
 dist
+**/dist
 *.log
+**/*.log
 .DS_Store
+**/.DS_Store
 
 # Secrets
 .env
