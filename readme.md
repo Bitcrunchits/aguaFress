@@ -4,6 +4,14 @@ AguaFress es un backend de microservicios para pedidos, gestion de vendedores/cl
 
 > Estado actual de `main`: backend-first. El frontend React fue excluido de esta rama; el frontend futuro sera Angular.
 
+## Topologia de ramas
+
+- `main` es la linea de produccion solo-backend, desplegada en el VPS (registro de despliegues en `docs/deployments.md`, procedimiento en `docs/deployment-runbook.md`).
+- `frontPlanB` es la linea de produccion del frontend, tambien desplegada en el VPS.
+- La rama por defecto en GitHub es `main`.
+- Los PRs de backend apuntan a `main` y los PRs de frontend apuntan a `frontPlanB`.
+- La rama `develop` fue retirada y queda archivada en el tag `archive/develop`.
+
 ## Ejecutar estas lineas para datos de prueba
 
 Al levantar el backend, `usuario-service` deja disponible el `SUPER_ADMIN` local. Ese dato queda como seed minimo para acceso inicial.

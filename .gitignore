@@ -18,3 +18,6 @@ mcp/
 
 # Build artifacts
 *.tsbuildinfo
+
+# Frontend lives on the frontPlanB branch; never commit frontend dirs to backend branches
+packages/frontend/
