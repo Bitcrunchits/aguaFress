@@ -78,6 +78,21 @@ model Producto {
   @@map("PRODUCTO")
 }
 
+// A receipt and its product updates commit together in the products database.
+// The key is global so a different vendor cannot reuse the same attempt.
+model StockAdjustmentReceipt {
+  id          String   @id @default(uuid()) @db.Uuid
+  key         String   @unique @db.VarChar(255)
+  vendedorId  String   @map("vendedor_id") @db.Uuid
+  request     String   @db.Text
+  response    String?  @db.Text
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@index([vendedorId])
+  @@map("STOCK_ADJUSTMENT_RECEIPT")
+}
+
 // ⚠️ PENDIENTE — bloqueado por falta de info del equipo:
 // PRODUCTO_IMAGEN y DESCUENTO están pedidos en el Jira ("solo modelo, sin
 // lógica") pero no tenemos sus campos desde docs/documentación/modelo-datos.md.

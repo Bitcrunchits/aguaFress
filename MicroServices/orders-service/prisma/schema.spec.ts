@@ -17,7 +17,7 @@ describe('orders Prisma schema', () => {
   });
 
   it('supports a database-backed active cart uniqueness invariant per cliente and provider', () => {
-    expect(schema).toContain('active_cart_key  String?   @unique @db.VarChar(80)');
+    expect(schema).toContain('active_cart_key String?    @unique @db.VarChar(80)');
   });
 
   it('scopes async order idempotency by selected provider', () => {
@@ -26,6 +26,6 @@ describe('orders Prisma schema', () => {
   });
 
   it('persists cart item product name snapshots for order checkout', () => {
-    expect(schema).toContain('nombre         String   @db.VarChar(255)');
+    expect(schema).toContain('nombre          String   @db.VarChar(255)');
   });
 });

@@ -376,3 +376,48 @@ Correction to L07's final sentence ("`pnpm-lock.yaml` is still the WIP-regenerat
 Verified end state: manifests and `pnpm-lock.yaml` identical to HEAD with `prisma`/`@prisma/client` resolving to **5.22.0** everywhere (same as the untouched `usuario-service`); `orders-service` suite 206/206 passed; `products-service` suite 121/121 passed; guarded real-DB spec (`RUN_REAL_DB_TESTS=1`) 8/8 passed; `prisma migrate status` up to date on both dev databases.
 
 An independent verifier confirmed all 6 claims. No commit, push, PR or merge; remote (production/VPS) and the recovery stash `6b9a386e4f220c32160de7b34296d558388b6284` remain untouched.
+
+### L09 — 2026-12-14 — owner workflow directive: front/back separation and publishing gate
+
+Owner directive recorded verbatim (Spanish, unedited):
+
+> si aca debo ponerte al dia tenemos el frontend dentro del repo pero esta separado del main y en develop esta el front end los dos desplegados en vps, actualmente estamos trabajando en una rama que salio de main y solo trabajamos sobre el backend, nada de front, que esta en develop sino recuerdo mal. debemos mantener esta separacion por el momento hasta que saniemos eso mas prolijo. actualmente tenemos una rama grande que salio de main y debemos probar todos lo cambio de las ultima semana ya que fueron arreglos que se pidieron. un vez termiado el bakcend probaremos levantando el bakcend en local y lo probaremos desde el front consumiendo el backend local si todo va bien uniremos todo bajo confirmacion mia.
+
+Operative rules (English summary):
+
+1. **Front/back separation is intentional.** The frontend lives inside this repo but is kept out of `main`; `develop` carries it (`packages/frontend/` exists on `develop`, absent from `main`). The owner reports **both `main` and `develop` are deployed on the VPS**, so pushing or merging to either happens only under the owner's explicit confirmation.
+2. **This branch is backend-only.** Verified: `git diff --name-only main...HEAD` touches only `MicroServices/orders-service/**`, `MicroServices/products-service/**`, `packages/contracts/src/dto/products.dto.ts` and `odd/tasks/**` — zero frontend paths.
+3. **Keep the separation in place** until the owner decides to clean it up properly; do not consolidate front and back now.
+4. **Next phase after the backend slices:** test the full branch delta (atomic stock adjust `625eae3` plus its staged remainder, the order-confirmation WIP, and the saneamiento commits `5f0684d..90f1b67`). Last week's requested fixes are already in `main`: merge-base is `272c04a`, `main` equals `origin/main`, and the branch is 6 commits ahead. Then lift the backend locally and validate it from the frontend consuming the local backend; merge everything only under the owner's explicit confirmation.
+5. **VPS deployment state is unverified.** No deploy record exists in the repo (no deploy scripts, docs or tags). The owner asked about it and was told how to read the deployed SHA on the VPS; until then treat `main`/`develop` deployment as owner-reported, not verified.
+
+No code, test, manifest or schema change in this entry; documentation-only append. No commit, push, PR or merge.
+
+### L10 — 2026-12-14 — unit E1-fix: IdempotencyKey → Order named relations + alignment migration
+
+gga pre-commit AI review REJECTED slice E1 with this finding (quoted): "IdempotencyKey.orderId and activeOrderId reference Order, but the candidate adds only scalar UUIDs. Define named @relation(...) fields with fields/references and corresponding back-relations on Order. Keep only cross-service references, such as vendedorId, as scalar UUIDs." The review was correct for the same-DB references; `vendedorId` remains a scalar UUID (cross-service reference to VENDEDOR).
+
+Physical FK facts (pre-fix, from `prisma/migrations/20261212143113_add_idempotency_key/migration.sql` and read-only `agua_orders` `pg_constraint`): only ONE FK existed — `IDEMPOTENCY_KEY_orderId_fkey` on column `"orderId"` → `"ORDER"("id")` `ON DELETE RESTRICT ON UPDATE CASCADE`. `activeOrderId` had NO foreign key, only unique index `IDEMPOTENCY_KEY_activeOrderId_key`. Actual schema fields: `orderId String @db.Uuid` (NOT NULL, no `@map`) and `activeOrderId String? @unique @db.Uuid` (no `@map`); physical columns are camelCase.
+
+Schema fix in `MicroServices/orders-service/prisma/schema.prisma`:
+- `IdempotencyKey.order Order @relation("IdempotencyKeyOrder", fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Cascade, map: "IDEMPOTENCY_KEY_orderId_fkey")`
+- `IdempotencyKey.activeOrder Order? @relation("IdempotencyKeyActiveOrder", fields: [activeOrderId], references: [id], map: "IDEMPOTENCY_KEY_activeOrderId_fkey")` (Prisma default `ON DELETE SET NULL ON UPDATE CASCADE`)
+- Back-relations on `Order`: `idempotencyKeys IdempotencyKey[] @relation("IdempotencyKeyOrder")` and `activeIdempotencyKey IdempotencyKey? @relation("IdempotencyKeyActiveOrder")`.
+
+Intermediate STOP evidence: after the relation edit, `prisma migrate diff --from-url .../agua_orders --to-schema-datamodel prisma/schema.prisma --script` was non-empty. The mapped `orderId` relation cancelled the pre-edit `DROP CONSTRAINT "IDEMPOTENCY_KEY_orderId_fkey"`; remaining statements were `ALTER TABLE "IDEMPOTENCY_KEY" ALTER COLUMN "id" DROP DEFAULT;`, `ALTER COLUMN "updated_at" DROP DEFAULT;` (pre-existing drift: hand-written migration had `gen_random_uuid()`/`CURRENT_TIMESTAMP` defaults vs Prisma `uuid()`/`@updatedAt`) and `ADD CONSTRAINT "IDEMPOTENCY_KEY_activeOrderId_fkey" FOREIGN KEY ("activeOrderId") REFERENCES "ORDER"("id") ON DELETE SET NULL ON UPDATE CASCADE;`. Coordinator authorized one alignment migration.
+
+New migration `MicroServices/orders-service/prisma/migrations/20261214230000_align_idempotency_key_defaults_fk/migration.sql` contains exactly these three statements (no other DDL):
+- `ALTER TABLE "IDEMPOTENCY_KEY" ALTER COLUMN "id" DROP DEFAULT;`
+- `ALTER TABLE "IDEMPOTENCY_KEY" ALTER COLUMN "updated_at" DROP DEFAULT;`
+- `ALTER TABLE "IDEMPOTENCY_KEY" ADD CONSTRAINT "IDEMPOTENCY_KEY_activeOrderId_fkey" FOREIGN KEY ("activeOrderId") REFERENCES "ORDER"("id") ON DELETE SET NULL ON UPDATE CASCADE;`
+
+Validation evidence:
+- `cd MicroServices/orders-service && npx prisma validate` → exit 0, schema valid.
+- `DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders npx prisma migrate deploy` → exit 0; applied exactly `20261214230000_align_idempotency_key_defaults_fk` (3 migrations found).
+- `npx prisma migrate diff --from-url "postgresql://postgres:postgres@localhost:5433/agua_orders" --to-schema-datamodel prisma/schema.prisma --script` → exit 0; empty script (`-- This is an empty migration.`, zero DDL statements).
+- Disposable test DB replay: dropped/recreated `agua_orders_test` (`DROP DATABASE`, `CREATE DATABASE`) and `DATABASE_URL=.../agua_orders_test npx prisma migrate deploy` → exit 0; applied `0000_baseline`, `20261212143113_add_idempotency_key`, `20261214230000_align_idempotency_key_defaults_fk` cleanly.
+- `npx prisma generate` (orders-service) → exit 0, Prisma Client v5.22.0 generated to `./src/generated/prisma`.
+- `npx jest --runInBand --testPathIgnorePatterns="src/confirmation.real.integration"` → exit 0; Test Suites 19 passed / 19; Tests 206 passed / 206 (`prisma/schema.spec.ts` passed unchanged).
+- `RUN_REAL_DB_TESTS=1 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders_test ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; 8 passed / 8 total.
+
+Recorded nonblocking follow-ups from the gga review (debt, NOT fixed in this unit): pre-existing `OrderCommandJob.order_id` remains a scalar UUID; pre-existing unnamed `@relation()` fields; dead deprecated Google login contracts; `AdminGenerateResetTokenRequest.userId` in request body. No commit, push, PR or merge; `agua_orders` touched only by the authorized migration deploy, `agua_products` untouched, no `migrate reset`/`db push`/`db pull`; recovery stash untouched.

@@ -1,11 +1,15 @@
-import type { AdjustStockItem, AdjustStockRequest } from '@agua/contracts';
+import { StockAdjustmentOperation, type AdjustStockItem, type AdjustStockRequest, type AdjustStockRequestV2 } from '@agua/contracts';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsEnum,
   IsInt,
+  IsNotEmpty,
+  IsString,
   IsUUID,
+  MaxLength,
   Min,
   ValidateNested,
 } from 'class-validator';
@@ -26,4 +30,14 @@ export class AdjustStockDto implements AdjustStockRequest {
   @ValidateNested({ each: true })
   @Type(() => AdjustStockItemDto)
   items!: AdjustStockItemDto[];
+}
+
+export class AdjustStockV2Dto extends AdjustStockDto implements AdjustStockRequestV2 {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  idempotencyKey!: string;
+
+  @IsEnum(StockAdjustmentOperation)
+  operation!: StockAdjustmentOperation;
 }

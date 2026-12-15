@@ -80,6 +80,19 @@ export interface AdjustStockRequest {
   items: AdjustStockItem[];
 }
 
+export const StockAdjustmentOperation = {
+  DECREMENT: 'DECREMENT',
+  INCREMENT: 'INCREMENT',
+} as const;
+
+export type StockAdjustmentOperation = (typeof StockAdjustmentOperation)[keyof typeof StockAdjustmentOperation];
+
+/** Internal, idempotent stock adjustment; V1 remains unchanged. */
+export interface AdjustStockRequestV2 extends AdjustStockRequest {
+  idempotencyKey: string;
+  operation: StockAdjustmentOperation;
+}
+
 export interface AdjustStockResponse {
   items: {
     productoId: string;
