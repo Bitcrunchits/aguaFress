@@ -264,3 +264,55 @@ Open / unchanged by this unit:
 - Hook blocker evidence: the parent's unit A commit attempt was refused by the `gga` pre-commit hook with exit 1 because the OpenCode CLI binary was not found — `~/.opencode/bin` contains only `opencode2` and `opencode-v2.3.0.bak`, so no review model produced a verdict. Nothing was committed; the working tree remains intact.
 - Human decision (project owner): **"Autorizar bypass puntual"** — one-time `--no-verify` for this unit's local commit only, on the local branch `feat/orders-confirm-stock-decrement`. No push; the GitHub remote (production/VPS) stays untouched.
 - Recovery stash `6b9a386e4f220c32160de7b34296d558388b6284` (at `stash@{0}`) remains untouched.
+
+### L03 — 2026-12-12 (executed 2026-12-14) — unit B attempt 2: non-destructive Prisma migration history on both local dev DBs
+
+Blocker from attempt 1: `npx prisma migrate deploy` failed with **P3005** ("The database is not empty") on both local databases — `agua_orders` (7 tables: CART, CART_ITEM, ORDER, ORDER_COMMAND_JOB, ORDER_HISTORY, ORDER_ITEM, PEDIDO_COUNTER) and `agua_products` (3 tables: CATEGORIA, MARCA, PRODUCTO), neither having a `_prisma_migrations` table. `agua_products` also carried a never-applied tracked migration `0001_add_impuestos` whose `ALTER TABLE "PRODUCTO" ADD COLUMN "porcentaje_iva"/"porcentaje_impuestos"` statements were already present in the live DB, so that migration could never execute.
+
+Coordinator decision (option C, non-destructive reconciliation only): generate a baseline from the **live** database of each service, mark baselines (and the already-satisfied `0001_add_impuestos`) as applied, then deploy only the genuinely new migrations. No `migrate reset`/`migrate dev`, no `db push`, no `db pull`, no `DROP`/`TRUNCATE`. No commit, push, PR or merge; GitHub remote (production/VPS) untouched; recovery stash `6b9a386e4f220c32160de7b34296d558388b6284` untouched.
+
+Pre-flight (read-only) confirmed prior evidence unchanged: `agua_orders` had exactly the 7 prior tables; `agua_products` had the 3 prior tables and `PRODUCTO` already contained `porcentaje_iva` and `porcentaje_impuestos`.
+
+Baselines generated from the live DBs (`prisma migrate diff --from-empty --to-url <live DB> --script`):
+- `MicroServices/orders-service/prisma/migrations/0000_baseline/migration.sql` — 179 lines, 7 `CREATE TABLE` (CART, CART_ITEM, ORDER, ORDER_COMMAND_JOB, ORDER_HISTORY, ORDER_ITEM, PEDIDO_COUNTER); no `IDEMPOTENCY_KEY`, no `IdempotencyStatus`.
+- `MicroServices/products-service/prisma/migrations/0000_baseline/migration.sql` — 107 lines, 3 `CREATE TABLE` (CATEGORIA, MARCA, PRODUCTO), including the existing `porcentaje_iva`/`porcentaje_impuestos` columns; no `STOCK_ADJUSTMENT_RECEIPT`.
+
+Commands and observed results:
+- `DATABASE_URL=.../agua_orders npx prisma migrate resolve --applied 0000_baseline` → exit 0, "Migration 0000_baseline marked as applied."
+- `DATABASE_URL=.../agua_products npx prisma migrate resolve --applied 0000_baseline` → exit 0, "Migration 0000_baseline marked as applied."
+- `DATABASE_URL=.../agua_products npx prisma migrate resolve --applied 0001_add_impuestos` → exit 0, "Migration 0001_add_impuestos marked as applied."
+- `DATABASE_URL=.../agua_orders npx prisma migrate deploy` → exit 0, 2 migrations found, applied exactly `20261212143113_add_idempotency_key`.
+- `DATABASE_URL=.../agua_products npx prisma migrate deploy` → exit 0, 3 migrations found, applied exactly `20261212143200_add_stock_adjustment_receipt`; `0001_add_impuestos` did NOT execute.
+
+Final migration history (`select migration_name, finished_at from _prisma_migrations order by started_at`):
+- `agua_orders`: `0000_baseline` (2026-12-14 21:34:29.775056-03), `20261212143113_add_idempotency_key` (2026-12-14 21:34:37.129153-03).
+- `agua_products`: `0000_baseline` (2026-12-14 21:34:32.868958-03), `0001_add_impuestos` (2026-12-14 21:34:33.946663-03), `20261212143200_add_stock_adjustment_receipt` (2026-12-14 21:34:40.047508-03).
+
+Post-verification (read-only): `agua_orders` now has the 7 prior tables + `IDEMPOTENCY_KEY` + `_prisma_migrations` (9 relations, none lost); enum type `IdempotencyStatus` exists in `agua_orders` (`pg_type`); `agua_products` has the 3 prior tables + `STOCK_ADJUSTMENT_RECEIPT` + `_prisma_migrations` (5 relations, none lost).
+
+Sanity suites (no behavior change in this unit, so no RED/GREEN cycle applies):
+- `cd MicroServices/orders-service && npx jest --runInBand --testPathIgnorePatterns="src/confirmation.real.integration"` → exit 0, 19 suites / 206 tests passed (0 failed).
+- `cd MicroServices/products-service && npx jest --runInBand` → exit 0, 14 suites / 121 tests passed (0 failed).
+
+Open / unchanged: R1–R8 remain open for real DB/TCP integration evidence and cross-service recovery; this unit only establishes migration history. Prisma 5.21.0 pinning review flag, incomplete `orders-service/prisma/schema.prisma` reconciliation after the earlier `db pull`, the retained src-root `src/confirmation.real.integration.spec.ts`, the retained recovery stash, and the four unrelated untracked ODD documents all remain untouched.
+
+Commit slice: ~1187 authored changed lines in 2 commits on this branch since main; delivery shape to be decided by the owner at publishing time; GitHub remote untouched.
+
+### L04 — 2026-12-14 — unit C: disposable-DB behavior-first integration spec (RED blocked)
+
+Rewrote the retained unsafe src-root experiment `MicroServices/orders-service/src/confirmation.real.integration.spec.ts` with corrected relative imports, a `RUN_REAL_DB_TESTS=1` whole-spec skip guard, and a disposable DB URL guard that refuses any database whose name is not `agua_orders_test` (override via `ORDERS_TEST_DATABASE_URL` or `DATABASE_URL`). Removed `any` and broad vendor-scoped DELETE statements. Added test-support helpers under `MicroServices/orders-service/src/test-support/`: `test-database.ts` (URL validation + env configuration) and `order-fixtures.ts` (per-run UUID order/key INSERTs and cleanup limited to the run's order IDs at `afterAll`). No production code, schema, migration, or config file was modified; no commit, push, PR, or merge; recovery stash untouched.
+
+Disposable databases (created new in this unit; no operations on `agua_orders`/`agua_products` except read-only SELECTs):
+- `docker compose exec -T postgres psql -U postgres -c 'create database agua_orders_test'` → exit 0, `CREATE DATABASE`.
+- `docker compose exec -T postgres psql -U postgres -c 'create database agua_products_test'` → exit 0, `CREATE DATABASE`.
+- `cd MicroServices/orders-service && DATABASE_URL='postgresql://postgres:postgres@localhost:5433/agua_orders_test' npx prisma migrate deploy` → exit 0; applied `0000_baseline` and `20261212143113_add_idempotency_key`; `agua_orders_test` rebuilt from migrations from scratch.
+- `cd MicroServices/products-service && DATABASE_URL='postgresql://postgres:postgres@localhost:5433/agua_products_test' npx prisma migrate deploy` → exit 1, `P3018` on `0001_add_impuestos`: `ERROR: column "porcentaje_iva" of relation "PRODUCTO" already exists` (code 42701). Cause: generated `0000_baseline` already contains `porcentaje_iva`/`porcentaje_impuestos`, so the tracked `0001_add_impuestos` cannot execute on a fresh DB. `agua_products_test` is left partially migrated (`0000_baseline` applied, `0001_add_impuestos` failed, `STOCK_ADJUSTMENT_RECEIPT` absent). This is an open migration-chain blocker outside this unit's allowed edit surfaces.
+
+RED/GREEN evidence on disposable `agua_orders_test`:
+- `cd MicroServices/orders-service && RUN_REAL_DB_TESTS=1 DATABASE_URL='postgresql://postgres:postgres@localhost:5433/agua_orders_test' ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 1; Test Suites: 1 failed; Tests: 6 failed, 2 passed, 8 total. All 6 failures share one production defect: `PrismaOrdersRepository.findByIdForUpdate` (`MicroServices/orders-service/src/orders/orders.repository.ts:282`) runs `SELECT * FROM "ORDER" WHERE id = ${orderId} FOR UPDATE` through `$executeRaw`, producing `PrismaClientKnownRequestError` code `42883`: `operator does not exist: uuid = text`. That blocks success, replay, active-fence, insufficient-stock FAILED, AMBIGUOUS, and foreign-vendor tests. The 2 compensation tests passed (they enter via an existing seeded key and do not call `findByIdForUpdate`). No assertion was weakened; GREEN requires a one-line `::uuid` cast in `orders.repository.ts` (outside unit C allowed surfaces) and `prisma migrate deploy` remains RED for products until the duplicate migration chain is repaired. Run cleanup left `agua_orders_test` with `ORDER` count 0 and `IDEMPOTENCY_KEY` count 0.
+
+Default-suite parity (without `RUN_REAL_DB_TESTS`):
+- `cd MicroServices/orders-service && ./node_modules/.bin/jest --runInBand` → exit 0; Test Suites: 1 skipped, 19 passed, 19 of 20 total; Tests: 8 skipped, 206 passed, 214 total (spec skipped; 206/0).
+- `cd MicroServices/products-service && ./node_modules/.bin/jest --runInBand` → exit 0; Test Suites: 14 passed; Tests: 121 passed, 0 failed.
+
+Owner decisions recorded: the unit B commit remains postponed until the human repairs the `opencode` binary so the `gga` pre-commit hook works again (`Primero arreglo gga, después commit`). GitHub remote and the recovery stash `6b9a386e4f220c32160de7b34296d558388b6284` remain untouched. R1–R8 remain open; R1 products fresh-DB migration evidence failed, and real-DB order confirmation is RED on the missing UUID cast.
