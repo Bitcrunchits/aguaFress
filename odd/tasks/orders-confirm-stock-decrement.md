@@ -529,3 +529,22 @@ Verification:
 - `cd MicroServices/orders-service && RUN_REAL_DB_TESTS=1 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders_test ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; Tests 8 passed / 8.
 
 Nonblocking gga follow-ups remain recorded-not-fixed (see L11–L14). No commit, push, PR or merge; dev DBs read-only; recovery stash untouched.
+
+### L16 — 2026-12-15 — session pause checkpoint (resume 2026-12-16)
+
+Documentation-only append; no code, test, schema or manifest change; no commit, push, PR or merge. GitHub remote (production/VPS) untouched, zero push, per owner rule.
+
+1. **Branch state.** Branch `feat/orders-confirm-stock-decrement`, **11 commits ahead of `origin/main`** (merge-base `272c04a`), HEAD `ef95384`. Commits, newest first: `ef95384` docs, `08dff08` products stock controller, `db51ad4` orders confirmation wired, `0e82ef8` stock adapter, `6d2b5ea` contracts, `90f1b67` Prisma revert docs, `d438758` real-DB spec, `49f3c63` baseline fix, `3502d2e` migration history, `5f0684d` cleanup docs, `625eae3` atomic stock. Reported working tree clean. **All commits passed the `gga` pre-commit hook**: the `opencode` binary was restored via symlink `~/.opencode/bin/opencode -> opencode-v2.3.0.bak`; review model `opencode-go/kimi-k3.1-pro` works, while `openai/gpt-6-sol` and `nvidia/nemotron-3-ultra` return 401.
+   Observed at append time (added by the writer of this entry): `git status --short` shows `M pnpm-lock.yaml`, `M pnpm-workspace.yaml` and untracked `packages/frontend/`, all outside this documentation unit's edit surface and left untouched; the "working tree clean" value above is the coordinator's checkpoint statement and these three entries must be reconciled before tomorrow's steps.
+
+2. **Verification state (last observed, all green).** contracts build clean; orders suite 214/214 (plus guarded real-DB spec 8/8 against disposable `agua_orders_test`); products 121/121; usuario 320/320; entregas 60/60; notifications 49/49; gateway 167 passed / 1 skipped.
+
+3. **Local stack.** `orders-service` and `products-service` images were rebuilt from this branch. `gateway`, `usuario-service`, `entregas-service` and `notifications-service` images were 2 months stale; a background rebuild was **RUNNING at session end** (`docker compose build gateway usuario-service entregas-service notifications-service` + `docker compose up`) — **not yet verified**.
+
+4. **Owner E2E test in progress.** Frontend served from a `/tmp` worktree: `git worktree add /tmp/aguaFress-front frontPlanB`; `pnpm --filter @agua/frontend start:local` → `http://localhost:4200`, with `environment.local.ts` → `apiBaseUrl http://localhost:3000`. **Owner correction recorded:** the real frontend branch is **`frontPlanB`** (identical to `origin/frontPlanB`, tip `009f9a1`, 77 commits ahead of the frontend in `develop`) — **not `develop`** as first assumed. Frontend dev server was left running at session end; `/tmp/aguaFress-front` is disposable.
+
+5. **Cart bug reported by owner — root caused, fix pending verification.** Symptom: `'Custom Id cannot contain :'` in gateway logs. Cause: the stale 2-month-old gateway image predates commit `3be1f71` (2026-10-29, `fix(gateway): accept BullMQ-safe order job ids`), which replaced the colon-containing jobId builder `orders.create:${clienteId}:${vendedorId}:${idempotencyKey}` with a sha256-hashed colon-free id. It is **not** a regression of the 11 branch commits (none touch the gateway). Next step: after the rebuild finishes, the owner retests cart add → confirm order; the error is expected to be gone.
+
+6. **Next steps for tomorrow.** (a) Verify the rebuild finished and containers are healthy (`/api/health` 200). (b) Owner retests the cart/checkout flow from `http://localhost:4200` (the `local` banner confirms the local backend). (c) DB checks on `IDEMPOTENCY_KEY` / `STOCK_ADJUSTMENT_RECEIPT`. (d) Owner decides merge/publish — requires explicit confirmation; record the deployed SHA per the proposed deployment log.
+
+Recorded debts still open: `prisma db push --accept-data-loss` in 3 Dockerfiles; generated Prisma client tracked in `orders-service/src/generated`; `GoogleLogin` dead code in `packages/contracts`; gga 401 models; recovery stash `6b9a386e4f220c32160de7b34296d558388b6284` retained at `stash@{0}`; AG-224 pre-deploy verification (GH #126 approved); AG-230 needs approval; `/tmp/aguaFress-front` worktree is disposable.
