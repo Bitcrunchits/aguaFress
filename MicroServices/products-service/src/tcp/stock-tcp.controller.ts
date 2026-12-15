@@ -1,7 +1,7 @@
 import { Controller, Inject, UseGuards } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import { ProductStockService } from '../products/product-stock.service';
-import { AdjustStockDto } from '../products/dto/adjust-stock.dto';
+import { AdjustStockDto, AdjustStockV2Dto } from '../products/dto/adjust-stock.dto';
 import {
   VENDEDOR_PROFILE_RESOLVER_PORT,
   type VendedorProfileResolverPort,
@@ -34,5 +34,14 @@ export class StockTcpController {
     const authUserId = this.payloadAdapter.userId(payload);
     const vendedorId = await this.vendedorResolver.resolveActiveVendedorIdByAuthUserId(authUserId);
     return this.productStockService.adjustStock(vendedorId, dto);
+  }
+
+  @MessagePattern('products.adjust_stock_v2')
+  @UseGuards(VendedorTcpGuard)
+  async adjustStockV2(@Payload() payload: TcpPayload) {
+    const dto = await this.payloadAdapter.body(payload, AdjustStockV2Dto);
+    const authUserId = this.payloadAdapter.userId(payload);
+    const vendedorId = await this.vendedorResolver.resolveActiveVendedorIdByAuthUserId(authUserId);
+    return this.productStockService.adjustStockV2(vendedorId, dto);
   }
 }

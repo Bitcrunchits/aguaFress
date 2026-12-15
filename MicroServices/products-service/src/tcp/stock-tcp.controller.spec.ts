@@ -5,6 +5,7 @@ import { TcpPayloadAdapter } from './tcp-payload-adapter.service';
 import { ProductStockService } from '../products/product-stock.service';
 import { VENDEDOR_PROFILE_RESOLVER_PORT } from '../common/usuario-client/vendedor-profile-resolver.port';
 import { VendedorTcpGuard } from './vendedor-tcp.guard';
+import { StockAdjustmentOperation } from '@agua/contracts';
 import type { TcpPayload } from './tcp-payload';
 
 const PRODUCT_ID = 'cf4439a6-395e-4b52-b33e-82ccbb6f123f';
@@ -14,6 +15,7 @@ const OTRO_VENDEDOR_ID = '22222222-2222-4222-8222-222222222222'; // producto de 
 
 const mockProductStockService = {
   adjustStock: jest.fn(),
+  adjustStockV2: jest.fn(),
 };
 
 const mockVendedorResolver = {
@@ -134,5 +136,31 @@ describe('StockTcpController (integración con TcpPayloadAdapter real)', () => {
       ).rejects.toThrow(ForbiddenException);
       expect(mockProductStockService.adjustStock).not.toHaveBeenCalled();
     });
+  });
+
+  it('validates an idempotent V2 request and passes domain vendor identity to stock service', async () => {
+    const body = {
+      items: [{ productoId: PRODUCT_ID, cantidad: 2 }],
+      idempotencyKey: 'order-1', operation: StockAdjustmentOperation.DECREMENT,
+    };
+    mockProductStockService.adjustStockV2.mockResolvedValue({ items: [{ productoId: PRODUCT_ID, stock: 8 }] });
+
+    await expect(controller.adjustStockV2(basePayload({
+      user: { sub: AUTH_USER_ID, email: 'v@test.com', role: 'vendedor' }, body,
+    }))).resolves.toEqual({ items: [{ productoId: PRODUCT_ID, stock: 8 }] });
+
+    expect(mockProductStockService.adjustStockV2).toHaveBeenCalledWith(VENDEDOR_ID_REAL, expect.objectContaining(body));
+  });
+
+  it('rejects V2 requests with missing keys or unexpected client-supplied vendor IDs', async () => {
+    const user = { sub: AUTH_USER_ID, email: 'v@test.com', role: 'vendedor' };
+    await expect(controller.adjustStockV2(basePayload({ user, body: {
+      items: [{ productoId: PRODUCT_ID, cantidad: 2 }], operation: StockAdjustmentOperation.DECREMENT,
+    } }))).rejects.toThrow(BadRequestException);
+    await expect(controller.adjustStockV2(basePayload({ user, body: {
+      items: [{ productoId: PRODUCT_ID, cantidad: 2 }], idempotencyKey: 'order-1',
+      operation: StockAdjustmentOperation.DECREMENT, vendedorId: OTRO_VENDEDOR_ID,
+    } }))).rejects.toThrow(BadRequestException);
+    expect(mockProductStockService.adjustStockV2).not.toHaveBeenCalled();
   });
 });

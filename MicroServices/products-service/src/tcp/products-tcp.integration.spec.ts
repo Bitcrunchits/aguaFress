@@ -8,7 +8,7 @@ import {
 import { Test } from '@nestjs/testing';
 import { createServer } from 'node:net';
 import { firstValueFrom } from 'rxjs';
-import { UserRole } from '@agua/contracts';
+import { StockAdjustmentOperation, UserRole } from '@agua/contracts';
 import { RpcExceptionFilter } from '../common/filters/rpc-exception.filter';
 import { PrismaService } from '../common/prisma/prisma.service';
 import {
@@ -33,10 +33,15 @@ interface ProductoTxMock {
     updateMany: jest.Mock;
     findUnique: jest.Mock;
   };
+  stockAdjustmentReceipt: {
+    create: jest.Mock;
+    update: jest.Mock;
+  };
 }
 
 interface PrismaTransactionMock {
   $transaction: jest.Mock;
+  stockAdjustmentReceipt: { findUnique: jest.Mock };
 }
 
 function getFreeLoopbackPort(): Promise<number> {
@@ -111,9 +116,14 @@ describe('products.adjust_stock over Nest TCP', () => {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findUnique: jest.fn().mockResolvedValue({ stock: ADJUSTED_STOCK }),
       },
+      stockAdjustmentReceipt: {
+        create: jest.fn().mockResolvedValue({}),
+        update: jest.fn().mockResolvedValue({}),
+      },
     };
     mockPrisma = {
       $transaction: jest.fn((cb: (tx: ProductoTxMock) => unknown) => cb(mockTx)),
+      stockAdjustmentReceipt: { findUnique: jest.fn().mockResolvedValue(null) },
     };
     mockVendedorResolver = {
       resolveVendedorIdByAuthUserId: jest.fn().mockResolvedValue(VENDEDOR_ID_REAL),
@@ -154,6 +164,9 @@ describe('products.adjust_stock over Nest TCP', () => {
   beforeEach(() => {
     mockTx.producto.updateMany.mockClear();
     mockTx.producto.findUnique.mockClear();
+    mockTx.stockAdjustmentReceipt.create.mockReset().mockResolvedValue({});
+    mockTx.stockAdjustmentReceipt.update.mockClear();
+    mockPrisma.stockAdjustmentReceipt.findUnique.mockReset().mockResolvedValue(null);
     mockVendedorResolver.resolveActiveVendedorIdByAuthUserId.mockClear();
   });
 
@@ -196,6 +209,68 @@ describe('products.adjust_stock over Nest TCP', () => {
 
     expect(extractErrorStatus(rejection)).toBe(403);
     expect(extractErrorMessage(rejection)).toBe('Insufficient role for TCP handler');
+    expect(mockTx.producto.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('receives an idempotent V2 batch over real loopback TCP and replays after a lost response', async () => {
+    const payload: TcpPayload = {
+      ...adjustStockPayload({ sub: AUTH_USER_ID, email: 'vendor@example.com', role: UserRole.VENDEDOR }),
+      body: {
+        items: [{ productoId: PRODUCT_ID, cantidad: 2 }],
+        idempotencyKey: 'order-1', operation: StockAdjustmentOperation.DECREMENT,
+      },
+    };
+    const first = await firstValueFrom(client.send('products.adjust_stock_v2', payload));
+    const receipt = mockTx.stockAdjustmentReceipt.create.mock.calls[0][0].data;
+    const response = mockTx.stockAdjustmentReceipt.update.mock.calls[0][0].data.response;
+
+    expect(first).toEqual({ items: [{ productoId: PRODUCT_ID, stock: ADJUSTED_STOCK }] });
+    expect(receipt).toMatchObject({ key: 'order-1', vendedorId: VENDEDOR_ID_REAL });
+    mockTx.stockAdjustmentReceipt.create.mockRejectedValueOnce({ code: 'P2002' });
+    mockPrisma.stockAdjustmentReceipt.findUnique.mockResolvedValueOnce({ ...receipt, response });
+
+    const replay = await firstValueFrom(client.send('products.adjust_stock_v2', payload));
+    expect(replay).toEqual(first);
+    expect(mockTx.producto.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a colliding V2 payload over TCP without another stock update', async () => {
+    const payload: TcpPayload = {
+      ...adjustStockPayload({ sub: AUTH_USER_ID, email: 'vendor@example.com', role: UserRole.VENDEDOR }),
+      body: {
+        items: [{ productoId: PRODUCT_ID, cantidad: 2 }],
+        idempotencyKey: 'order-1', operation: StockAdjustmentOperation.INCREMENT,
+      },
+    };
+    mockTx.stockAdjustmentReceipt.create.mockRejectedValueOnce({ code: 'P2002' });
+    mockPrisma.stockAdjustmentReceipt.findUnique.mockResolvedValueOnce({
+      vendedorId: VENDEDOR_ID_REAL,
+      request: JSON.stringify({ operation: StockAdjustmentOperation.DECREMENT, items: [{ productoId: PRODUCT_ID, cantidad: 2 }] }),
+      response: JSON.stringify({ items: [{ productoId: PRODUCT_ID, stock: ADJUSTED_STOCK }] }),
+    });
+
+    const rejection = await firstValueFrom(client.send('products.adjust_stock_v2', payload)).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(extractErrorStatus(rejection)).toBe(409);
+    expect(mockTx.producto.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects a V2 request with a signed quantity or missing stable key before a transaction', async () => {
+    const payload: TcpPayload = {
+      ...adjustStockPayload({ sub: AUTH_USER_ID, email: 'vendor@example.com', role: UserRole.VENDEDOR }),
+      body: { items: [{ productoId: PRODUCT_ID, cantidad: -2 }], operation: StockAdjustmentOperation.DECREMENT },
+    };
+
+    const rejection = await firstValueFrom(client.send('products.adjust_stock_v2', payload)).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    expect(extractErrorStatus(rejection)).toBe(400);
+    expect(mockTx.stockAdjustmentReceipt.create).not.toHaveBeenCalled();
     expect(mockTx.producto.updateMany).not.toHaveBeenCalled();
   });
 });
