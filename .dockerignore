@@ -1,10 +1,20 @@
+# VCS metadata
+.git
+
+# Dependencies / build output
 node_modules
 dist
-.env
-**/.env
-.git
 *.log
 .DS_Store
+
+# Secrets
+.env
+**/.env
+
+# Not needed by backend images
 docs
 contratosDTOs
 mcp
+
+# Untracked frontend workspace member (pnpm globs packages/*)
+packages/frontend
