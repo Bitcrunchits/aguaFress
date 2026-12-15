@@ -78,6 +78,26 @@ export interface SelectClienteProviderResponse {
   selectedProvider: ClienteProviderResponse;
 }
 
+// ─── Aceptación de invitación de un cliente existente ───
+
+/**
+ * Body for `auth.accept_invitation` (rol `cliente`, autenticado).
+ *
+ * Identity comes from the JWT (`userId`/`role`); the body carries ONLY the
+ * generic invitation token — never a `userId` nor an `email`.
+ */
+export interface AcceptInvitationRequest {
+  /** Token del link de invitación genérico del vendedor. */
+  token: string;
+}
+
+/**
+ * Result of accepting a vendor invitation: the cliente's updated provider list,
+ * reusing the `ClienteProvidersResponse` shape (`providers`, `defaultVendedorId`,
+ * `requiresSelection`).
+ */
+export interface AcceptInvitationResponse extends ClienteProvidersResponse {}
+
 // ─── Perfiles ───
 
 export interface UserProfile {

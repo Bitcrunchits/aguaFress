@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '../generated/prisma';
-import { AuditAction, type ClienteProviderResponse, type ClienteProvidersResponse, type SelectClienteProviderResponse } from '@agua/contracts';
+import { AuditAction, type ClienteProvidersResponse, type SelectClienteProviderResponse } from '@agua/contracts';
 import { PrismaService } from '../common/prisma/prisma.service';
 import { cleanUpdateInput } from '../common/utils/prisma.utils';
 import { AuditLogService } from '../audit-log/audit-log.service';
@@ -8,6 +8,12 @@ import { UpdateClienteDto } from './dto/update-cliente.dto';
 import { ReasignarVendedorDto } from './dto/reasignar-vendedor.dto';
 import { UpdateClienteVendedorDto } from './dto/update-cliente-vendedor.dto';
 import { ListClientesDto } from './dto/list-clientes.dto';
+import {
+  PROVIDER_SELECT,
+  findClienteProviders,
+  toProviderResponse,
+  upsertCarteraRelation,
+} from './cartera-providers';
 
 const CLIENTE_INCLUDE = {
   vendedor: {
@@ -19,29 +25,6 @@ const CLIENTE_INCLUDE = {
 const CARTERA_FILTER = (vendedorId: string) => ({
   cartera: { some: { vendedor_id: vendedorId, activo: true } },
 });
-
-const PROVIDER_SELECT = {
-  id: true,
-  nombre: true,
-  apellido: true,
-  empresa: true,
-  logo: true,
-  telefono: true,
-  ciudad_default: true,
-};
-
-interface ProviderSource {
-  vendedor_id: string;
-  vendedor: {
-    id: string;
-    nombre: string;
-    apellido: string;
-    empresa: string | null;
-    logo: string | null;
-    telefono: string;
-    ciudad_default: string;
-  };
-}
 
 @Injectable()
 export class ClientesService {
@@ -187,20 +170,7 @@ export class ClientesService {
         include: CLIENTE_INCLUDE,
       });
 
-      await tx.cartera.upsert({
-        where: {
-          vendedor_id_cliente_id: {
-            vendedor_id: dto.vendedorId,
-            cliente_id: id,
-          },
-        },
-        create: {
-          vendedor_id: dto.vendedorId,
-          cliente_id: id,
-          activo: true,
-        },
-        update: { activo: true },
-      });
+      await upsertCarteraRelation(tx, dto.vendedorId, id);
 
       return updated;
     });
@@ -232,16 +202,7 @@ export class ClientesService {
       throw new NotFoundException('Vendedor not found');
     }
 
-    await this.prisma.cartera.upsert({
-      where: {
-        vendedor_id_cliente_id: {
-          vendedor_id: dto.vendedorId,
-          cliente_id: id,
-        },
-      },
-      create: { vendedor_id: dto.vendedorId, cliente_id: id, activo: true },
-      update: { activo: true },
-    });
+    await upsertCarteraRelation(this.prisma, dto.vendedorId, id);
 
     await this.auditLogService.record(AuditAction.CLIENTE_UPDATED, actorUserId ?? cliente.auth_user_id, {
       targetId: id,
@@ -252,31 +213,7 @@ export class ClientesService {
   }
 
   async listProvidersForClienteUser(userId: string): Promise<ClienteProvidersResponse> {
-    const cliente = await this.prisma.cliente.findUnique({
-      where: { auth_user_id: userId },
-      select: {
-        id: true,
-        vendedor_id: true,
-        cartera: {
-          where: { activo: true },
-          orderBy: { created_at: 'asc' },
-          include: { vendedor: { select: PROVIDER_SELECT } },
-        },
-      },
-    });
-
-    if (!cliente) {
-      throw new NotFoundException('Cliente not found');
-    }
-
-    const providers = cliente.cartera.map((relation) => this.toProviderResponse(relation, cliente.vendedor_id));
-    const defaultIsActive = providers.some((provider) => provider.id === cliente.vendedor_id);
-
-    return {
-      providers,
-      defaultVendedorId: defaultIsActive ? cliente.vendedor_id : undefined,
-      requiresSelection: providers.length > 1,
-    };
+    return findClienteProviders(this.prisma, userId);
   }
 
   async selectProviderForClienteUser(userId: string, vendedorId: string): Promise<SelectClienteProviderResponse> {
@@ -299,7 +236,7 @@ export class ClientesService {
     }
 
     return {
-      selectedProvider: this.toProviderResponse(relation, cliente.vendedor_id),
+      selectedProvider: toProviderResponse(relation, cliente.vendedor_id),
     };
   }
 
@@ -379,18 +316,5 @@ export class ClientesService {
       data,
       include: CLIENTE_INCLUDE,
     });
-  }
-
-  private toProviderResponse(relation: ProviderSource, defaultVendedorId: string): ClienteProviderResponse {
-    return {
-      id: relation.vendedor.id,
-      nombre: relation.vendedor.nombre,
-      apellido: relation.vendedor.apellido || undefined,
-      empresa: relation.vendedor.empresa ?? undefined,
-      logo: relation.vendedor.logo ?? undefined,
-      telefono: relation.vendedor.telefono || undefined,
-      ciudad: relation.vendedor.ciudad_default || undefined,
-      isDefault: relation.vendedor_id === defaultVendedorId,
-    };
   }
 }

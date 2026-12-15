@@ -6,6 +6,9 @@ import { AuthService } from './auth.service';
 import { TokenService } from './token.service';
 import { JwtStrategy } from './jwt.strategy';
 import { RolesGuard } from './guards/roles.guard';
+import { InvitationAcceptanceService } from './invitation-acceptance.service';
+import { InvitationAcceptanceTcpController } from './invitation-acceptance.controller';
+import { TcpPayloadAdapter } from '../tcp/tcp-payload-adapter.service';
 
 @Module({
   imports: [
@@ -21,13 +24,15 @@ import { RolesGuard } from './guards/roles.guard';
       inject: [ConfigService],
     }),
   ],
-  controllers: [],
+  controllers: [InvitationAcceptanceTcpController],
   providers: [
     AuthService,
     TokenService,
     JwtStrategy,
     RolesGuard,
+    InvitationAcceptanceService,
+    TcpPayloadAdapter,
   ],
-  exports: [AuthService, JwtStrategy, PassportModule, RolesGuard],
+  exports: [AuthService, JwtStrategy, PassportModule, RolesGuard, InvitationAcceptanceService],
 })
 export class AuthModule {}
