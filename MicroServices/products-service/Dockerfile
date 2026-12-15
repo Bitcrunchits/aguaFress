@@ -50,4 +50,4 @@ COPY --from=build /app/MicroServices/products-service/dist ./MicroServices/produ
 EXPOSE 3003 3013
 
 # db push auto + arranque
-CMD cd MicroServices/products-service && npx prisma generate && npx prisma db push --accept-data-loss && node dist/main.js
+CMD cd MicroServices/products-service && npx prisma generate && npx prisma migrate deploy && node dist/main.js

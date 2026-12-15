@@ -49,4 +49,4 @@ EXPOSE 3011
 # db push auto + arranque. El seed NO se ejecuta en el arranque de producción:
 # tocaría datos persistentes en cada recreo del contenedor. Para poblar datos
 # de prueba ejecutarlo manualmente dentro del contenedor: node prisma/seed.cjs
-CMD cd MicroServices/usuario-service && npx prisma generate && npx prisma db push && node dist/main.js
+CMD cd MicroServices/usuario-service && npx prisma generate && npx prisma migrate deploy && node dist/main.js
