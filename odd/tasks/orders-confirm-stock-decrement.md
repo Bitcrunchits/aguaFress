@@ -421,3 +421,90 @@ Validation evidence:
 - `RUN_REAL_DB_TESTS=1 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders_test ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; 8 passed / 8 total.
 
 Recorded nonblocking follow-ups from the gga review (debt, NOT fixed in this unit): pre-existing `OrderCommandJob.order_id` remains a scalar UUID; pre-existing unnamed `@relation()` fields; dead deprecated Google login contracts; `AdminGenerateResetTokenRequest.userId` in request body. No commit, push, PR or merge; `agua_orders` touched only by the authorized migration deploy, `agua_products` untouched, no `migrate reset`/`db push`/`db pull`; recovery stash untouched.
+
+### L11 — 2026-12-15 — unit E2-fix: gga blocking SOLID findings on the orders confirmation slice
+
+gga pre-commit AI review REJECTED the orders confirmation implementation slice with 5 blocking findings (all valid per `AGENTS.md`). Behavior-preserving refactor only: confirmation public behavior and RPC error semantics are byte-identical; no assertion weakened.
+
+Findings and fixes:
+1. `orders.service.ts:21` (DIP) — `OrdersServiceRepository` used `Pick<PrismaOrdersRepository, ...>`. Fixed: contract restored to `Pick<OrdersRepository, ...>` (abstract interface in `orders.repository.ts`), and the service now injects the new `ORDERS_REPOSITORY_PORT` token (`orders.repository.ts`) instead of the concrete class token.
+2. `orders.service.ts:24,30` (ISP) — `findByIdForUpdate` / `updateStatusWithTx` (never called by `OrdersService`) removed from its Pick; they stay confined to the confirmation port (`OrderConfirmationTransaction`) and the infrastructure-facing `ConfirmationRepository`.
+3. `orders.service.ts:38` (dead code) — unused `PrismaService` constructor param and import removed, together with the `prisma`/`mockTx`/`mockIdempotencyKey` scaffolding that existed only for it in the `OrdersService` describe block.
+4. `order-confirmation.service.ts:26` (DIP) — the business service no longer injects `PrismaService` and no longer imports `Prisma`, `Prisma.TransactionClient`, `PrismaService`, `IdempotencyStatus` (generated) or `PrismaClientKnownRequestError`. New port `MicroServices/orders-service/src/orders/order-confirmation.repository.port.ts` (`ORDER_CONFIRMATION_REPOSITORY_PORT`, domain enum `ConfirmationAttemptStatus`, `ConfirmationAttemptConflictError`, `ConfirmationAttemptRecord`, `OrderConfirmationRepositoryPort` + `OrderConfirmationTransaction` unit-of-work: `lockOrderById`, `findAttemptByKey`, `findActiveAttemptByOrder`, `findUnresolvedAttemptByOrder`, `createAttempt`, `updateAttempt`, `updateOrderStatus`; non-tx `findOrderById`, `findAttemptByKey`, `findActiveAttemptByOrder`, `reacquireFailedAttempt`, `beginCompensation`, `transitionAttempt`, `runInTransaction`). New Prisma adapter `MicroServices/orders-service/src/orders/prisma-order-confirmation.repository.ts` owns `$transaction`, the unresolved-status list, Prisma↔domain status mapping, and translates P2002 into `ConfirmationAttemptConflictError` (same catch semantics as before). `OrdersModule` registers `PrismaOrderConfirmationRepository` + `{ provide: ORDER_CONFIRMATION_REPOSITORY_PORT, useExisting: PrismaOrderConfirmationRepository }` and `{ provide: ORDERS_REPOSITORY_PORT, useExisting: PrismaOrdersRepository }`.
+5. `orders.service.spec.ts:24` (dead code) — unused `vendedorUserId` removed from the `OrdersService` describe block.
+
+Spec wiring changes (no assertions altered):
+- `orders.service.spec.ts`: `OrdersService` constructed without `prisma`; its repository mock narrowed to the 7-op abstract Pick; `OrderConfirmationService` constructed with `new PrismaOrderConfirmationRepository(prisma, ordersRepository)` (both construction sites), so all existing Prisma-level call-shape assertions still hold.
+- `MicroServices/orders-service/src/confirmation.real.integration.spec.ts` (coordinator-approved surface widening, provider registration only, +4 lines): imports `PrismaOrderConfirmationRepository` and `ORDER_CONFIRMATION_REPOSITORY_PORT`; adds `PrismaOrderConfirmationRepository` and `{ provide: ORDER_CONFIRMATION_REPOSITORY_PORT, useExisting: PrismaOrderConfirmationRepository }` to the TestingModule providers.
+
+Verification:
+- `cd MicroServices/orders-service && npx tsc --noEmit` → exit 0.
+- `cd MicroServices/orders-service && npx jest --runInBand --testPathIgnorePatterns="src/confirmation.real.integration"` → exit 0; Test Suites 19 passed / 19; Tests 206 passed / 206.
+- `cd MicroServices/orders-service && RUN_REAL_DB_TESTS=1 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders_test ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; Tests 8 passed / 8 (all 8 confirmation scenarios unchanged). No disposable-DB recreation was needed.
+
+Recorded nonblocking gga follow-ups (NOT fixed in this unit): deprecated `GoogleLogin` dead code; `orders-create.worker` manual `IORedis`/`Worker` instantiation; three usuario-`*-resolver` adapters with manual `ClientProxyFactory`. No commit, push, PR or merge; `agua_orders`/`agua_products` dev DBs untouched; recovery stash untouched.
+
+### L12 — 2026-12-15 — unit E2-fix follow-up: gga findings on the confirmation adapter (DIP + ISP)
+
+gga pre-commit AI review on the L11 refactor left 2 blocking findings on `MicroServices/orders-service/src/orders/prisma-order-confirmation.repository.ts:47` (both valid per `AGENTS.md`). Behavior-preserving only; confirmation semantics and RPC errors unchanged; no assertion weakened.
+
+Findings and fixes:
+1. (DIP) The adapter injected the concrete `PrismaOrdersRepository` class token. Fixed: it now injects the new `CONFIRMATION_ORDER_PORT` token; the concrete class appears only in the `OrdersModule` provider binding `{ provide: CONFIRMATION_ORDER_PORT, useExisting: PrismaOrdersRepository }`.
+2. (ISP) The adapter depended on the full `ConfirmationRepository` (order-command + listing ops) while using only `findById`, `findByIdForUpdate`, `updateStatusWithTx`. Fixed: new narrowed port `ConfirmationOrderPort` in `order-confirmation.repository.port.ts` with exactly those three operations (signatures identical to today's), plus the opaque Prisma-free handle type `ConfirmationOrderTransaction` (branded interface). Both `PrismaOrderConfirmationRepository` and its `PrismaOrderConfirmationTransaction` now consume `ConfirmationOrderPort`; the only engine→handle conversion is a single private helper `asConfirmationOrderTransaction(tx)` inside the adapter. `ConfirmationRepository` in `orders.repository.ts` is unchanged and remains the Prisma-facing interface implemented by `PrismaOrdersRepository`.
+
+Files changed (this unit):
+- `MicroServices/orders-service/src/orders/order-confirmation.repository.port.ts`: added `CONFIRMATION_ORDER_PORT`, `ConfirmationOrderTransaction`, `ConfirmationOrderPort`.
+- `MicroServices/orders-service/src/orders/prisma-order-confirmation.repository.ts`: injects `CONFIRMATION_ORDER_PORT` as `ConfirmationOrderPort` (repository + transaction adapter); dropped the `PrismaOrdersRepository`/`ConfirmationRepository` imports.
+- `MicroServices/orders-service/src/orders/orders.module.ts`: added the `CONFIRMATION_ORDER_PORT` provider binding.
+- `MicroServices/orders-service/src/orders/orders.service.spec.ts`: confirmation describe's repository mock narrowed to `jest.Mocked<ConfirmationOrderPort>` (3 ops; the 10 unused ops were dead scaffolding).
+- `MicroServices/orders-service/src/confirmation.real.integration.spec.ts`: added `CONFIRMATION_ORDER_PORT` provider registration to the TestingModule (provider line only).
+
+Verification:
+- `cd MicroServices/orders-service && npx tsc --noEmit` → exit 0.
+- `cd MicroServices/orders-service && npx jest --runInBand --testPathIgnorePatterns="src/confirmation.real.integration"` → exit 0; Test Suites 19 passed / 19; Tests 206 passed / 206.
+- `cd MicroServices/orders-service && RUN_REAL_DB_TESTS=1 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders_test ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; Tests 8 passed / 8 (disposable DB not recreated).
+
+Nonblocking gga follow-ups remain recorded-not-fixed (see L11). No commit, push, PR or merge; dev DBs read-only; recovery stash untouched.
+
+### L13 — 2026-12-15 — unit E2-fix: LSP stock-adjustment contract on incrementStock (compensation ambiguity misclassified)
+
+gga behavioral finding (quoted, valid): "`MicroServices/orders-service/src/products/tcp-product-catalog.adapter.ts:84` — LSP / StockAdjustmentPort behavioral contract. `incrementStock()` directly rethrows `catalogError()`, mapping timeouts, 5xx responses, and connection failures to `ServiceUnavailableException` instead of `StockAdjustmentTimeoutError` or `StockAdjustmentOutcomeUnknownError`. Consequently, `OrderConfirmationService.executeCompensation()` treats an uncertain compensation as a confirmed rejection, records REQUIRES_COMPENSATION, and rethrows—even though the increment may have committed remotely. Apply the same uncertain-outcome mapping used by `adjustStock()`, and add compensation tests for timeout, 5xx, and connection-reset failures."
+
+LSP consequence: `StockAdjustmentPort` has two operations with the same behavioral contract (a possibly-committed remote write must surface as an uncertain outcome, never as a definite rejection). `incrementStock` violated the contract, so the confirmation flow could not distinguish "compensation rejected" from "compensation outcome unknown", classifying an ambiguous compensation as a confirmed rejection (`REQUIRES_COMPENSATION` + rethrow) instead of `COMPENSATION_AMBIGUOUS`.
+
+RED evidence (tests added first, before any production change):
+`cd MicroServices/orders-service && npx jest --runInBand src/products/tcp-product-catalog.adapter.spec.ts src/orders/orders.service.spec.ts` → exit 1; Test Suites 2 failed / 2; Tests **6 failed, 93 passed, 99 total**. Exact failures:
+- `TcpProductCatalogAdapter › preserves an RxJS compensation timeout as an uncertain outcome` → `Expected constructor: StockAdjustmentTimeoutError / Received constructor: ServiceUnavailableException ("Product catalog is unavailable")`.
+- `TcpProductCatalogAdapter › maps a compensation failure {"message":"Server error","statusCode":500} with the same uncertain-outcome contract as a decrement` → `Expected constructor: StockAdjustmentOutcomeUnknownError / Received constructor: ServiceUnavailableException`.
+- `TcpProductCatalogAdapter › maps a compensation failure [Error: ECONNRESET] with the same uncertain-outcome contract as a decrement` → same mismatch.
+- `OrderConfirmationService › confirm with stock decrement › records COMPENSATION_AMBIGUOUS, never a confirmed rejection, when compensation fails with an uncertain {timeout|5xx response|connection reset}` (3 end-to-end cases through the real TCP adapter) → `Received promise rejected instead of resolved` (the adapter threw ServiceUnavailableException, so confirm rejected instead of returning COMPENSATION_AMBIGUOUS).
+The related `{statusCode: 409}` compensation case (confirmed rejection → ConflictException) and the port-level `records COMPENSATION_AMBIGUOUS when compensation outcome is unknown` unit test passed before the fix, confirming only the uncertain-outcome mapping was wrong.
+
+GREEN fix (no duplicated logic):
+- `MicroServices/orders-service/src/products/tcp-product-catalog.adapter.ts`: extracted the shared private `sendStockAdjustment(productItems, operation, user, idempotencyKey, timeoutMs)` used by BOTH `adjustStock` (DECREMENT) and `incrementStock` (INCREMENT), plus a shared `stockAdjustmentError(error)` helper (TimeoutError → `StockAdjustmentTimeoutError`; `catalogError` → if `ServiceUnavailableException` then `StockAdjustmentOutcomeUnknownError`; otherwise the mapped client error). Delta validation still runs before the RPC in both operations. No other behavior, payload or identity change.
+
+Tests added (no assertion weakened):
+- `MicroServices/orders-service/src/products/tcp-product-catalog.adapter.spec.ts`: `preserves an RxJS compensation timeout as an uncertain outcome`; `maps a compensation failure %p with the same uncertain-outcome contract as a decrement` (409 → ConflictException, 500 → StockAdjustmentOutcomeUnknownError, ECONNRESET → StockAdjustmentOutcomeUnknownError).
+- `MicroServices/orders-service/src/orders/orders.service.spec.ts` (`OrderConfirmationService` describe): port-level `records COMPENSATION_AMBIGUOUS when compensation outcome is unknown instead of a confirmed rejection`, plus `records COMPENSATION_AMBIGUOUS, never a confirmed rejection, when compensation fails with an uncertain %s` through the real `TcpProductCatalogAdapter` for timeout, 5xx response and connection reset (asserts COMPENSATION_AMBIGUOUS result, `data: { status: COMPENSATION_AMBIGUOUS }` recorded, and that REQUIRES_COMPENSATION was never written).
+
+Verification:
+- `cd MicroServices/orders-service && npx tsc --noEmit` → exit 0.
+- `cd MicroServices/orders-service && npx jest --runInBand --testPathIgnorePatterns="src/confirmation.real.integration"` → exit 0; Test Suites 19 passed / 19; Tests **214 passed / 214** (206 prior + 8 added: 4 adapter, 4 confirmation).
+- `cd MicroServices/orders-service && RUN_REAL_DB_TESTS=1 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders_test ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; Tests 8 passed / 8.
+
+Nonblocking gga follow-ups remain recorded-not-fixed (see L11/L12). No commit, push, PR or merge; dev DBs read-only; recovery stash untouched.
+
+### L14 — 2026-12-15 — unit E2-fix: DIP finding on CommonModule exports (+ one gga false positive recorded)
+
+gga DIP finding (quoted, valid): "`MicroServices/orders-service/src/common/common.module.ts:39` — DIP: The candidate exports the concrete `TcpProductCatalogAdapter` and low-level `PRODUCT_CATALOG_CLIENT`, exposing transport implementation details and allowing consumers to bypass the abstract ports. Keep both internal to the module and export only `PRODUCT_CATALOG_PORT`, `SCOPED_PRODUCT_CATALOG_PORT`, and `STOCK_ADJUSTMENT_PORT` for catalog access."
+
+Fix: exports array changed from `[PrismaService, TcpProductCatalogAdapter, PRODUCT_CATALOG_CLIENT, PRODUCT_CATALOG_PORT, SCOPED_PRODUCT_CATALOG_PORT, STOCK_ADJUSTMENT_PORT, CLOCK]` to exactly `[PrismaService, PRODUCT_CATALOG_PORT, SCOPED_PRODUCT_CATALOG_PORT, STOCK_ADJUSTMENT_PORT, CLOCK]`. Providers and all other behavior unchanged; `TcpProductCatalogAdapter` and `PRODUCT_CATALOG_CLIENT` remain module-internal (still declared as providers and used by `useExisting` bindings). Pre-edit grep confirmed no production file outside `common.module.ts` imports either symbol (only two spec files instantiate the adapter class directly, which remains legitimate). No test changes needed; this is a non-testable export-surface change, so no RED/GREEN cycle applies.
+
+gga false positive recorded (no change made): the claim that `ConfirmationOrderTransaction` is an unused import at `MicroServices/orders-service/src/orders/prisma-order-confirmation.repository.ts:17` is wrong — it is referenced at line 123 (`asConfirmationOrderTransaction(this.tx)` in `lockOrderById`), line 180 (same helper in `updateOrderStatus`) and line 186 (return type of the `asConfirmationOrderTransaction` helper), with line 187 casting to it. `npx tsc --noEmit` (with `noUnusedLocals` in effect) exits 0, confirming the import is used.
+
+Verification:
+- `cd MicroServices/orders-service && npx tsc --noEmit` → exit 0.
+- `cd MicroServices/orders-service && npx jest --runInBand --testPathIgnorePatterns="src/confirmation.real.integration"` → exit 0; Test Suites 19 passed / 19; Tests 214 passed / 214.
+- `cd MicroServices/orders-service && RUN_REAL_DB_TESTS=1 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders_test ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; Tests 8 passed / 8.
+
+Nonblocking gga follow-ups remain recorded-not-fixed (see L11–L13). No commit, push, PR or merge; dev DBs read-only; recovery stash untouched.

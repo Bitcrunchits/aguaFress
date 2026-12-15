@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ClientProxyFactory, Transport } from '@nestjs/microservices';
-import { PRODUCT_CATALOG_PORT, SCOPED_PRODUCT_CATALOG_PORT } from '../products/product-catalog.port';
+import { PRODUCT_CATALOG_PORT, SCOPED_PRODUCT_CATALOG_PORT, STOCK_ADJUSTMENT_PORT } from '../products/product-catalog.port';
 import { PRODUCT_CATALOG_CLIENT, TcpProductCatalogAdapter } from '../products/tcp-product-catalog.adapter';
 import { CLOCK, systemClock } from './clock.provider';
 import { PrismaService } from './prisma.service';
@@ -18,20 +18,25 @@ import { PrismaService } from './prisma.service';
         },
       }),
     },
+    TcpProductCatalogAdapter,
     {
       provide: PRODUCT_CATALOG_PORT,
-      useClass: TcpProductCatalogAdapter,
+      useExisting: TcpProductCatalogAdapter,
     },
     {
       provide: SCOPED_PRODUCT_CATALOG_PORT,
       useExisting: PRODUCT_CATALOG_PORT,
     },
     {
+      provide: STOCK_ADJUSTMENT_PORT,
+      useExisting: TcpProductCatalogAdapter,
+    },
+    {
       provide: CLOCK,
       useValue: systemClock,
     },
   ],
-  exports: [PrismaService, PRODUCT_CATALOG_PORT, SCOPED_PRODUCT_CATALOG_PORT, CLOCK],
+  exports: [PrismaService, PRODUCT_CATALOG_PORT, SCOPED_PRODUCT_CATALOG_PORT, STOCK_ADJUSTMENT_PORT, CLOCK],
 })
 export class CommonModule {}
 

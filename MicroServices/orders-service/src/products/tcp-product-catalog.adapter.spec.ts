@@ -1,8 +1,8 @@
-import { BadRequestException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { NEVER, of, throwError } from 'rxjs';
-import { UserRole } from '@agua/contracts';
-import { PRODUCT_CATALOG_TIMEOUT_MS } from './product-catalog.port';
+import { StockAdjustmentOperation, UserRole } from '@agua/contracts';
+import { PRODUCT_CATALOG_TIMEOUT_MS, StockAdjustmentOutcomeUnknownError, StockAdjustmentTimeoutError } from './product-catalog.port';
 import { TcpProductCatalogAdapter } from './tcp-product-catalog.adapter';
 
 describe('TcpProductCatalogAdapter', () => {
@@ -63,5 +63,91 @@ describe('TcpProductCatalogAdapter', () => {
     expect(PRODUCT_CATALOG_TIMEOUT_MS).toBeLessThan(5000);
     await jest.advanceTimersByTimeAsync(PRODUCT_CATALOG_TIMEOUT_MS);
     await assertion;
+  });
+
+  it('sends a stock adjustment with its idempotency key and authenticated identity', async () => {
+    client.send.mockReturnValue(of({ adjusted: true }));
+    const items = [{ productId: 'product-1', delta: -2 }];
+    const vendor = { ...user, role: UserRole.VENDEDOR };
+
+    await expect(catalog.adjustStock(items, vendor, 'stock-key-1')).resolves.toBeUndefined();
+
+    expect(client.send).toHaveBeenCalledWith('products.adjust_stock_v2', {
+      body: {
+        items: [{ productoId: 'product-1', cantidad: 2 }],
+        idempotencyKey: 'stock-key-1',
+        operation: StockAdjustmentOperation.DECREMENT,
+      },
+      user: { sub: vendor.userId, email: vendor.email, role: vendor.role },
+      requestId: expect.any(String),
+    });
+  });
+
+  it('sends positive compensation under its separate stable key without reusing the decrement', async () => {
+    client.send.mockReturnValue(of({ items: [{ productoId: 'product-1', stock: 10 }] }));
+    const vendor = { ...user, role: UserRole.VENDEDOR };
+
+    await catalog.incrementStock([{ productId: 'product-1', delta: 2 }], vendor, 'compensate-stock-key-1');
+
+    expect(client.send).toHaveBeenCalledWith('products.adjust_stock_v2', {
+      body: {
+        items: [{ productoId: 'product-1', cantidad: 2 }],
+        idempotencyKey: 'compensate-stock-key-1',
+        operation: StockAdjustmentOperation.INCREMENT,
+      },
+      user: { sub: vendor.userId, email: vendor.email, role: vendor.role },
+      requestId: expect.any(String),
+    });
+  });
+
+  it('rejects reversed or non-integer signed deltas before calling products', async () => {
+    await expect(catalog.adjustStock([{ productId: 'product-1', delta: 2 }], user, 'key-1')).rejects.toThrow(BadRequestException);
+    await expect(catalog.incrementStock([{ productId: 'product-1', delta: -2 }], user, 'key-2')).rejects.toThrow(BadRequestException);
+    await expect(catalog.adjustStock([{ productId: 'product-1', delta: -1.5 }], user, 'key-3')).rejects.toThrow(BadRequestException);
+    expect(client.send).not.toHaveBeenCalled();
+  });
+
+  it('preserves an RxJS stock timeout as an uncertain outcome, without changing snapshot timeout mapping', async () => {
+    jest.useFakeTimers();
+    client.send.mockReturnValue(NEVER);
+
+    const pending = catalog.adjustStock([{ productId: 'product-1', delta: -2 }], user, 'stock-key-1', 10);
+    const assertion = expect(pending).rejects.toThrow(StockAdjustmentTimeoutError);
+    await jest.advanceTimersByTimeAsync(10);
+    await assertion;
+
+    expect(client.send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ statusCode: 409, message: 'Insufficient stock' }, ConflictException],
+    [{ statusCode: 500, message: 'Server error' }, StockAdjustmentOutcomeUnknownError],
+    [new Error('ECONNRESET'), StockAdjustmentOutcomeUnknownError],
+  ])('distinguishes confirmed rejection from an uncertain stock adjustment failure %p', async (failure, exception) => {
+    client.send.mockReturnValue(throwError(() => failure));
+
+    await expect(catalog.adjustStock([{ productId: 'product-1', delta: -2 }], user, 'stock-key-1')).rejects.toThrow(exception);
+  });
+
+  it('preserves an RxJS compensation timeout as an uncertain outcome', async () => {
+    jest.useFakeTimers();
+    client.send.mockReturnValue(NEVER);
+
+    const pending = catalog.incrementStock([{ productId: 'product-1', delta: 2 }], user, 'compensate-key-1', 10);
+    const assertion = expect(pending).rejects.toThrow(StockAdjustmentTimeoutError);
+    await jest.advanceTimersByTimeAsync(10);
+    await assertion;
+
+    expect(client.send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ statusCode: 409, message: 'Insufficient stock' }, ConflictException],
+    [{ statusCode: 500, message: 'Server error' }, StockAdjustmentOutcomeUnknownError],
+    [new Error('ECONNRESET'), StockAdjustmentOutcomeUnknownError],
+  ])('maps a compensation failure %p with the same uncertain-outcome contract as a decrement', async (failure, exception) => {
+    client.send.mockReturnValue(throwError(() => failure));
+
+    await expect(catalog.incrementStock([{ productId: 'product-1', delta: 2 }], user, 'compensate-key-1')).rejects.toThrow(exception);
   });
 });
