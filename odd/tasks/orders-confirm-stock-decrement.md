@@ -349,3 +349,30 @@ Unit B commit note: unit B was committed as `3502d2e` with the `gga` hook active
   - `cd MicroServices/orders-service && ./node_modules/.bin/jest --runInBand` → exit 0; 1 skipped, 19 passed (19/20 suites); 8 skipped, 206 passed, 214 total.
   - `cd MicroServices/products-service && ./node_modules/.bin/jest --runInBand` → exit 0; 14 suites passed; 121 tests passed.
 - No commit/push; disposable DBs unchanged; recovery stash untouched.
+
+### L07 — 2026-12-14 — unit D: revert of the Prisma 5.21.0 downgrade
+
+Owner decision: **'Revert del downgrade'**. The 5.21.0 pinning introduced by the paused WIP rested on a false diagnosis (the real defect was a test-fixture bug — the invalid `cliente-test-id` UUID — already fixed in unit C). Target state = HEAD declarations: both services resolve `prisma`/`@prisma/client` to 5.22.0, same as the untouched `usuario-service`. Risk class: item 5 (dependency pin revert + lockfile change).
+
+Restored per file (exact before → after lines; scope limited to the three manifests in the allowed edit surfaces):
+- `MicroServices/orders-service/package.json`:
+  - `"@prisma/client": "5.21.0",` → `"@prisma/client": "^5.0.0",` (line 36)
+  - `"prisma": "5.21.0",` → `"prisma": "^5.0.0",` (line 50)
+- `MicroServices/products-service/package.json`:
+  - `"@prisma/client": "5.21.0",` → `"@prisma/client": "^5.0.0",` (line 26)
+  - `"prisma": "5.21.0",` → `"prisma": "^5.0.0",` (line 40)
+- `package.json` (root): removed the two WIP-added Prisma pin blocks entirely — `"overrides": { "prisma": "5.21.0", "@prisma/client": "5.21.0" }` and `"devDependencies": { "@prisma/client": "5.21.0", "prisma": "5.21.0" }`. HEAD had neither block; the file is now byte-identical to HEAD.
+
+Inspection evidence (step 1, pre-edit): the WIP diff in all three manifests contained only these Prisma lines — no non-Prisma manifest change existed to preserve. Post-edit verification: `git diff HEAD -- package.json MicroServices/orders-service/package.json MicroServices/products-service/package.json` → exit 0, **empty output** (0 remaining diff lines in all three files); `git diff HEAD --exit-code -- package.json` → exit 0.
+
+Not run by this writer (parent-owned follow-up): no `pnpm install`, no lockfile edit — `pnpm-lock.yaml` is still the WIP-regenerated one and `node_modules` still holds 5.21.0. The parent runs the install (which must resolve `prisma`/`@prisma/client` back to 5.22.0 per the HEAD resolutions, as in `usuario-service`) and the re-verification suites afterwards. No commit, push, PR or merge; remote (production/VPS) untouched; recovery stash `6b9a386e4f220c32160de7b34296d558388b6284` untouched; no test or build was run for this manifest-only revert.
+
+### L08 — 2026-12-14 — unit D correction: parent completed the lockfile/node_modules realignment
+
+Correction to L07's final sentence ("`pnpm-lock.yaml` is still the WIP-regenerated one and `node_modules` still holds 5.21.0"): that statement described the state at the moment the writer finished and is **superseded by this entry**. The parent completed the realignment afterwards:
+
+- `pnpm-lock.yaml` restored to HEAD (via `git checkout`) and realigned with `npx -y pnpm@12.3.4 install` (corepack cache is broken and was left untouched); `prisma generate` run in both `orders-service` and `products-service`.
+
+Verified end state: manifests and `pnpm-lock.yaml` identical to HEAD with `prisma`/`@prisma/client` resolving to **5.22.0** everywhere (same as the untouched `usuario-service`); `orders-service` suite 206/206 passed; `products-service` suite 121/121 passed; guarded real-DB spec (`RUN_REAL_DB_TESTS=1`) 8/8 passed; `prisma migrate status` up to date on both dev databases.
+
+An independent verifier confirmed all 6 claims. No commit, push, PR or merge; remote (production/VPS) and the recovery stash `6b9a386e4f220c32160de7b34296d558388b6284` remain untouched.
