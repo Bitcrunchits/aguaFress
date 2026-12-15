@@ -168,6 +168,16 @@ const SHARED_SCHEMAS: Record<string, Schema> = {
     clienteId: str('ID del cliente creado'),
   }, ['token', 'refreshToken', 'clienteId']),
 
+  AcceptInvitationRequest: obj({
+    token: str('Token del link de invitación genérico del vendedor'),
+  }, ['token']),
+
+  AcceptInvitationResponse: obj({
+    providers: arr(ref('#/components/schemas/ClienteProviderResponse')),
+    defaultVendedorId: str('Default provider pointer when still active'),
+    requiresSelection: { type: 'boolean', description: 'True when mobile must ask the cliente to choose a provider' },
+  }, ['providers', 'requiresSelection']),
+
   UserProfile: obj({
     id: str('User ID'),
     email: str('Email'),
@@ -818,6 +828,7 @@ const ACTIONS_DOC: Record<string, ActionDoc> = {
   'auth.reset_password': { summary: 'Resetear contraseña con token', description: 'Público. Usa el token generado por el admin para cambiar la contraseña. Invalida refresh tokens existentes.', method: 'post', bodySchema: 'ResetPasswordRequest', responseSchema: 'ResetPasswordResponse' },
   'auth.register_client': { summary: 'Registrarse como cliente vía link de invitación', description: 'Público. Usa el token del link que el vendedor compartió. Crea el usuario, perfil CLIENTE, RELACION_CARTERA activa y devuelve JWT.', method: 'post', bodySchema: 'RegisterClientRequest', responseSchema: 'RegisterClientResponse' },
   'auth.register_client_by_vendor': { summary: 'Registrar cliente directamente (vendedor)', description: 'El vendedor crea un cliente manualmente sin link de invitación. El cliente queda vinculado automáticamente al vendedor.', method: 'post', bodySchema: 'RegisterClientRequest', responseSchema: 'RegisterClientResponse', roles: ['vendedor'] },
+  'auth.accept_invitation': { summary: 'Aceptar invitación como cliente existente', description: 'Cliente autenticado (identidad desde el JWT) acepta un link de invitación genérico de un vendedor. Valida link y vendedor habilitado, agrega o reactiva la relación de cartera sin modificar su cuenta ni su vendedor predeterminado, consume el link y devuelve la lista de proveedores actualizada. El body solo lleva el token: no enviar userId ni email.', method: 'post', bodySchema: 'AcceptInvitationRequest', responseSchema: 'AcceptInvitationResponse', roles: ['cliente'] },
 
   'users.profile': { summary: 'Obtener perfil propio', method: 'get', responseSchema: 'UserProfile' },
   'users.profile_update': { summary: 'Actualizar perfil propio', method: 'patch', bodySchema: 'UpdateProfileRequest', responseSchema: 'UserProfile' },

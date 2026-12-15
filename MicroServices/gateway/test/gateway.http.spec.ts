@@ -838,6 +838,58 @@ describe('Gateway HTTP routing', () => {
     await request(app.getHttpServer()).get('/api/users/profile').set(authHeader).expect(404);
   });
 
+  describe('POST /api/v1/auth/accept-invitation', () => {
+    const body = { token: 'generic-invite-token' };
+
+    it('dispatches cliente invitation acceptance with JWT identity and token-only body', async () => {
+      mockDispatch.mockResolvedValue({
+        providers: [{ id: 'vendedor-1', nombre: 'Vendor', apellido: 'Uno', empresa: 'Agua', logo: '', telefono: '', ciudad: '', isDefault: false }],
+        defaultVendedorId: 'vendedor-0',
+        requiresSelection: false,
+      });
+
+      const response = await request(app.getHttpServer())
+        .post('/api/v1/auth/accept-invitation')
+        .set('Authorization', `Bearer ${clienteToken}`)
+        .send({ ...body, userId: 'forged-user' })
+        .expect(200);
+
+      expect(response.body).toEqual(expect.objectContaining({ requiresSelection: false }));
+      expect(mockDispatch).toHaveBeenCalledWith(
+        'auth',
+        expect.objectContaining({
+          body,
+          params: { service: 'auth', action: 'accept-invitation' },
+          user: expect.objectContaining({ sub: 'cliente-user-id', role: 'cliente' }),
+        }),
+        expect.objectContaining({ tcpPattern: 'auth.accept_invitation', authRequired: true, roles: ['cliente'] }),
+      );
+      const forwarded = mockDispatch.mock.calls[0][1] as { body: Record<string, unknown> };
+      expect(Object.keys(forwarded.body)).toEqual(['token']);
+      expect(forwarded.body).not.toHaveProperty('userId');
+      expect(forwarded.body).not.toHaveProperty('email');
+    });
+
+    it('rejects invitation acceptance without JWT with 401', async () => {
+      await request(app.getHttpServer())
+        .post('/api/v1/auth/accept-invitation')
+        .send(body)
+        .expect(401);
+      expect(mockDispatch).not.toHaveBeenCalled();
+    });
+
+    it('rejects invitation acceptance for non-cliente roles with 403', async () => {
+      for (const token of [vendedorToken, superAdminToken]) {
+        await request(app.getHttpServer())
+          .post('/api/v1/auth/accept-invitation')
+          .set('Authorization', `Bearer ${token}`)
+          .send(body)
+          .expect(403);
+      }
+      expect(mockDispatch).not.toHaveBeenCalled();
+    });
+  });
+
   it('dispatches public auth/register without requiring a token', async () => {
     mockDispatch.mockResolvedValue({ status: 'pendiente', vendedorId: 'v-123', message: 'Solicitud recibida.' });
 

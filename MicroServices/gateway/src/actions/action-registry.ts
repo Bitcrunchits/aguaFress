@@ -48,6 +48,7 @@ export const ACTION_REGISTRY: Readonly<Record<string, ServiceFamily>> = {
       'request-reset': { tcpPattern: 'auth.request_reset', transport: 'send', authRequired: false },
       'register-client': { tcpPattern: 'auth.register_client', transport: 'send', authRequired: false },
       'register-client/by-vendor': { tcpPattern: 'auth.register_client_by_vendor', transport: 'send', authRequired: true, roles: ['vendedor'] },
+      'accept-invitation': { tcpPattern: 'auth.accept_invitation', transport: 'send', authRequired: true, roles: ['cliente'] },
     },
   },
   users: {

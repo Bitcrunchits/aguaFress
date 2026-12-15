@@ -110,6 +110,25 @@ describe('OpenApiSpecService provider context docs', () => {
     }));
   });
 
+  it('documents authenticated cliente invitation acceptance for existing clients', () => {
+    const spec = new OpenApiSpecService().generateSpec();
+    const schemas = (spec.components as {
+      schemas: Record<string, { required?: string[]; properties?: Record<string, unknown> }>;
+    }).schemas;
+    const operation = operationAt(spec, '/api/v1/auth/accept-invitation', 'post');
+
+    expect(operation.security).toEqual([{ bearerAuth: [] }]);
+    expect(operation.responses?.['403']?.description).toContain('cliente');
+    expect(operation.requestBody?.content['application/json']?.schema?.$ref)
+      .toBe('#/components/schemas/AcceptInvitationRequest');
+    expect(responseSchemaRef(operation)).toBe('#/components/schemas/AcceptInvitationResponse');
+    expect(Object.keys(schemas.AcceptInvitationRequest.properties ?? {})).toEqual(['token']);
+    expect(schemas.AcceptInvitationRequest.required).toEqual(['token']);
+    expect(schemas.AcceptInvitationResponse.required).toEqual(
+      expect.arrayContaining(['providers', 'requiresSelection']),
+    );
+  });
+
   it('documents selected vendedorId as required provider scope for cart/order actions', () => {
     const spec = new OpenApiSpecService().generateSpec();
     const paths = spec.paths as Record<string, Record<string, unknown>>;
@@ -155,9 +174,10 @@ interface SpecSchemaNode {
 interface SpecOperation {
   summary?: string;
   description?: string;
+  security?: Record<string, unknown>[];
   parameters?: SpecParameter[];
   requestBody?: SpecRequestBody;
-  responses?: Record<string, { content?: Record<string, { schema?: SpecSchemaNode }> }>;
+  responses?: Record<string, { description?: string; content?: Record<string, { schema?: SpecSchemaNode }> }>;
 }
 
 interface SpecSchema {

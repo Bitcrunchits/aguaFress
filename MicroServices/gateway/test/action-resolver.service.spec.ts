@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { ActionResolverService, ActionNotFoundError } from '../src/actions/action-resolver.service';
+import { ACTION_REGISTRY } from '../src/actions/action-registry';
 
 describe('ActionResolverService', () => {
   let resolver: ActionResolverService;
@@ -165,6 +166,17 @@ describe('ActionResolverService', () => {
 
     it('throws ActionNotFoundError for an unknown service', () => {
       expect(() => resolver.resolve('void', 'anything')).toThrow(ActionNotFoundError);
+    });
+  });
+
+  describe('auth/accept-invitation registry entry', () => {
+    it('registers the authenticated cliente invitation acceptance route', () => {
+      expect(ACTION_REGISTRY.auth.actions['accept-invitation']).toEqual({
+        tcpPattern: 'auth.accept_invitation',
+        transport: 'send',
+        authRequired: true,
+        roles: ['cliente'],
+      });
     });
   });
 });
