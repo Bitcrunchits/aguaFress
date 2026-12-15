@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import { MetodoPago, OrderEstado, type DireccionEntrega } from '@agua/contracts';
+import { ConfirmResultStatus } from './order-confirmation.service';
 
 export interface OrderItemResponse {
   readonly productId: string;
@@ -53,6 +54,23 @@ export interface ConfirmOrderRequest extends Record<string, unknown> {
   readonly id: string;
 }
 
+/** OCP: Versioned DTO for confirm order with explicit idempotency key support. */
+export interface ConfirmOrderRequestV2 extends ConfirmOrderRequest {
+  readonly idempotencyKey?: string;
+}
+
+/** OCP: Versioned response for confirm order - extends OrderResponse with confirmation status. */
+export interface ConfirmOrderResponseV2 extends OrderResponse {
+  readonly confirmationStatus: ConfirmResultStatus;
+}
+
+/** A confirmation that did not produce a confirmed order. */
+export interface ConfirmOrderOutcomeResponse {
+  readonly status: Exclude<ConfirmResultStatus, ConfirmResultStatus.SUCCESS>;
+  readonly orderId: string;
+  readonly message?: string;
+}
+
 export function parseCreateOrderRequest(value: unknown): CreateOrderRequest {
   const record = requireRecord(value);
   const metodoPago = readMetodoPago(record, 'metodoPago');
@@ -79,9 +97,9 @@ export function parseCancelOrderRequest(value: unknown): CancelOrderRequest {
   };
 }
 
-export function parseConfirmOrderRequest(value: unknown): ConfirmOrderRequest {
+export function parseConfirmOrderRequest(value: unknown): ConfirmOrderRequestV2 {
   const record = requireRecord(value);
-  return { id: readRequiredString(record, 'id') };
+  return { id: readRequiredString(record, 'id'), idempotencyKey: readOptionalString(record, 'idempotencyKey') };
 }
 
 function requireRecord(value: unknown): Record<string, unknown> {

@@ -508,3 +508,24 @@ Verification:
 - `cd MicroServices/orders-service && RUN_REAL_DB_TESTS=1 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders_test ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; Tests 8 passed / 8.
 
 Nonblocking gga follow-ups remain recorded-not-fixed (see L11–L13). No commit, push, PR or merge; dev DBs read-only; recovery stash untouched.
+
+### L15 — 2026-12-15 — unit E2-fix: identity fixtures in the confirmation spec (AUTH_USER.id vs domain ids)
+
+gga identity finding (quoted, valid): "`MicroServices/orders-service/src/orders/orders.service.spec.ts:502` — Identidad / IDs consistentes. The new test fixture aliases the domain `vendedorId` as `vendedorUserId`, then uses it interchangeably for JWT `userId` and `OrderRecord.vendedorId`; another new case passes `clienteId` as JWT `userId`. This conflates AUTH_USER.id with domain profile IDs. Use distinct authentication and domain IDs, with the resolver mock explicitly mapping one to the other."
+
+Fixture fix in the `OrderConfirmationService` describe block of `MicroServices/orders-service/src/orders/orders.service.spec.ts` (fixtures only; no assertion weakened, test count unchanged):
+- Removed the `const vendedorUserId = vendedorId;` alias. New distinct identities: `clienteUserId = 'cliente-user-1'` (AUTH_USER.id), `vendedorUserId = 'vendedor-user-1'` (AUTH_USER.id, JWT `sub`), `vendedorId = 'vendedor-1'` (VENDEDOR.id domain profile).
+- `orderRecord()` now uses `usuarioId: clienteUserId` (ORDER.usuario_id stores AUTH_USER.id) and `vendedorId` (domain) — previously `clienteId` was used as both an AUTH_USER.id and a `clienteId`-named value.
+- All `orderRecord({ ..., vendedorId: vendedorUserId })` fixtures (30 occurrences) now pass the domain `vendedorId`; `vendedorUser()` keeps returning the JWT `vendedorUserId`.
+- The `vendedorProfileResolver.resolveVendedorIdByAuthUserId` mock is now an explicit mapping: it accepts only `vendedorUserId` and returns the domain `vendedorId` (throws on any other auth id), mirroring the pre-confirmation pattern (`resolveVendedorIdByAuthUserId` called with the auth id, returning `'domain-vendedor-1'`).
+- The CLIENTE-role rejection case now passes the explicit auth identity `clienteUserId` as JWT `userId`.
+- The deterministic fallback key assertion (`orderId:userId`) updated to the real auth identity `order-1:vendedor-user-1` in its three expected call shapes (production behavior unchanged; the key is derived from the JWT `sub`).
+
+Coordinator decision recorded: the gga OCP finding about `OrdersService.confirm()` removal is resolved structurally by the parent merging the controller slice into this same commit so the tree keeps compiling; NO delegate method was added to `OrdersService`.
+
+Verification:
+- `cd MicroServices/orders-service && npx tsc --noEmit` → exit 0.
+- `cd MicroServices/orders-service && npx jest --runInBand --testPathIgnorePatterns="src/confirmation.real.integration"` → exit 0; Test Suites 19 passed / 19; Tests 214 passed / 214.
+- `cd MicroServices/orders-service && RUN_REAL_DB_TESTS=1 DATABASE_URL=postgresql://postgres:postgres@localhost:5433/agua_orders_test ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; Tests 8 passed / 8.
+
+Nonblocking gga follow-ups remain recorded-not-fixed (see L11–L14). No commit, push, PR or merge; dev DBs read-only; recovery stash untouched.

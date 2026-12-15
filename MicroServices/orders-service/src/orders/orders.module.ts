@@ -5,8 +5,11 @@ import { OrdersController } from './orders.controller';
 import { OrderCommandTrackingService } from './jobs/order-command-tracking.service';
 import { OrderCreateJobProcessor } from './jobs/order-create-job.processor';
 import { OrdersCreateWorker } from './jobs/orders-create.worker';
-import { PrismaOrdersRepository } from './orders.repository';
+import { ORDERS_REPOSITORY_PORT, PrismaOrdersRepository } from './orders.repository';
 import { OrdersService } from './orders.service';
+import { OrderConfirmationService } from './order-confirmation.service';
+import { ORDER_CONFIRMATION_REPOSITORY_PORT, CONFIRMATION_ORDER_PORT } from './order-confirmation.repository.port';
+import { PrismaOrderConfirmationRepository } from './prisma-order-confirmation.repository';
 import { UsuarioClienteProfileResolverAdapter } from './usuario-cliente-profile-resolver.adapter';
 import { SCOPED_CLIENTE_PROFILE_RESOLVER_PORT } from './cliente-profile-resolver.port';
 import { UsuarioVendedorProfileResolverAdapter } from './usuario-vendedor-profile-resolver.adapter';
@@ -19,7 +22,12 @@ import { VENDEDOR_PROFILE_NAMES_RESOLVER_PORT } from './vendedor-profile-names-r
   controllers: [OrdersController],
   providers: [
     PrismaOrdersRepository,
+    { provide: ORDERS_REPOSITORY_PORT, useExisting: PrismaOrdersRepository },
+    { provide: CONFIRMATION_ORDER_PORT, useExisting: PrismaOrdersRepository },
+    PrismaOrderConfirmationRepository,
+    { provide: ORDER_CONFIRMATION_REPOSITORY_PORT, useExisting: PrismaOrderConfirmationRepository },
     OrdersService,
+    OrderConfirmationService,
     OrderCommandTrackingService,
     OrderCreateJobProcessor,
     OrdersCreateWorker,

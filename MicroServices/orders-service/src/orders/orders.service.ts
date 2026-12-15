@@ -1,4 +1,4 @@
-import { ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { OrderEstado, UserRole, type OrderListResponseV2, type PaginatedResponse } from '@agua/contracts';
 import type { CartRecord } from '../cart/cart.repository';
 import { CLOCK, type Clock } from '../common/clock.provider';
@@ -6,7 +6,13 @@ import { PRODUCT_CATALOG_TIMEOUT_MS, SCOPED_PRODUCT_CATALOG_PORT, type ProductSn
 import type { TcpAuthenticatedUser } from '../tcp/tcp-payload';
 import { assertOrderTransition } from './order-state';
 import { SCOPED_CLIENTE_PROFILE_RESOLVER_PORT, type ScopedClienteProfileResolverPort } from './cliente-profile-resolver.port';
-import { DEFAULT_LIMIT, MAX_LIMIT, PrismaOrdersRepository, type OrderRecord, type OrdersRepository } from './orders.repository';
+import {
+  DEFAULT_LIMIT,
+  MAX_LIMIT,
+  ORDERS_REPOSITORY_PORT,
+  type OrderRecord,
+  type OrdersRepository,
+} from './orders.repository';
 import type { CreateOrderRequest, OrderResponse, OrderResponseV2 } from './orders.dto';
 import { toOrderListResponseV2, toOrderResponse } from './orders.mapper';
 import { VENDEDOR_PROFILE_RESOLVER_PORT, type VendedorProfileResolverPort } from './vendedor-profile-resolver.port';
@@ -25,7 +31,7 @@ type OrdersServiceRepository = Pick<OrdersRepository,
 @Injectable()
 export class OrdersService {
   constructor(
-    @Inject(PrismaOrdersRepository) private readonly ordersRepository: OrdersServiceRepository,
+    @Inject(ORDERS_REPOSITORY_PORT) private readonly ordersRepository: OrdersServiceRepository,
     @Inject(SCOPED_PRODUCT_CATALOG_PORT) private readonly productCatalog: ScopedProductCatalogPort,
     @Inject(CLOCK) private readonly clock: Clock,
     @Inject(VENDEDOR_PROFILE_RESOLVER_PORT) private readonly vendedorProfileResolver: VendedorProfileResolverPort,
@@ -110,9 +116,14 @@ export class OrdersService {
     };
   }
 
+  /** @internal Use OrderConfirmationService.confirm() for PENDIENTE→CONFIRMADO with stock decrement. */
   async updateStatus(user: TcpAuthenticatedUser, orderId: string, next: OrderEstado, notes?: string): Promise<OrderResponse> {
     const order = await this.requireOrder(orderId);
     await this.assertLifecycleWriter(user, order);
+    // Guard: PENDIENTE→CONFIRMADO must go through OrderConfirmationService.confirm() for stock decrement and idempotency.
+    if (order.estado === OrderEstado.PENDIENTE && next === OrderEstado.CONFIRMADO) {
+      throw new BadRequestException('Use OrderConfirmationService.confirm for stock decrement');
+    }
     assertOrderTransition(order.estado, next);
     const updatedOrder = await this.ordersRepository.updateStatus(orderId, order.estado, next, notes);
     return toOrderResponse(updatedOrder);
@@ -120,10 +131,6 @@ export class OrdersService {
 
   cancel(user: TcpAuthenticatedUser, orderId: string, motivo?: string): Promise<OrderResponse> {
     return this.cancelOwnOrder(user, orderId, motivo);
-  }
-
-  confirm(user: TcpAuthenticatedUser, orderId: string): Promise<OrderResponse> {
-    return this.updateStatus(user, orderId, OrderEstado.CONFIRMADO, 'Order confirmed');
   }
 
   private async validateCartItems(cart: CartRecord, user: TcpAuthenticatedUser, deadline: number): Promise<void> {

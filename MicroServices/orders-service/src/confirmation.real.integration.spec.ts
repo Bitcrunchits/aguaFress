@@ -4,6 +4,8 @@ import { OrderEstado, UserRole } from '@agua/contracts';
 import { PrismaService } from './common/prisma.service';
 import { OrderConfirmationService, ConfirmResultStatus } from './orders/order-confirmation.service';
 import { PrismaOrdersRepository } from './orders/orders.repository';
+import { CONFIRMATION_ORDER_PORT, ORDER_CONFIRMATION_REPOSITORY_PORT } from './orders/order-confirmation.repository.port';
+import { PrismaOrderConfirmationRepository } from './orders/prisma-order-confirmation.repository';
 import { VENDEDOR_PROFILE_RESOLVER_PORT } from './orders/vendedor-profile-resolver.port';
 import {
   STOCK_ADJUSTMENT_PORT,
@@ -54,6 +56,9 @@ describeRealDb('OrderConfirmationService - disposable real DB integration', () =
       providers: [
         PrismaService,
         PrismaOrdersRepository,
+        PrismaOrderConfirmationRepository,
+        { provide: CONFIRMATION_ORDER_PORT, useExisting: PrismaOrdersRepository },
+        { provide: ORDER_CONFIRMATION_REPOSITORY_PORT, useExisting: PrismaOrderConfirmationRepository },
         {
           provide: VENDEDOR_PROFILE_RESOLVER_PORT,
           useValue: {

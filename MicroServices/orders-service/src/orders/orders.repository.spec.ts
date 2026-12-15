@@ -115,6 +115,19 @@ describe('PrismaOrdersRepository', () => {
     expect(tx.order.findUnique).not.toHaveBeenCalled();
   });
 
+  it('acquires row lock with SELECT FOR UPDATE in findByIdForUpdate', async () => {
+    const tx: any = transactionClient(1);
+    const repository = new PrismaOrdersRepository(prismaService(tx));
+
+    await repository.findByIdForUpdate('order-1', tx);
+
+    expect(tx.$executeRaw).toHaveBeenCalled();
+    // Verify the SQL contains FOR UPDATE
+    const callArgs = (tx.$executeRaw as jest.Mock).mock.calls[0];
+    expect(String(callArgs[0])).toContain('FOR UPDATE');
+    expect(callArgs[1]).toBe('order-1');
+  });
+
   it('lists all orders for explicit super-admin scope', async () => {
     const repository = new PrismaOrdersRepository(prismaListService());
 
@@ -166,6 +179,35 @@ describe('PrismaOrdersRepository', () => {
     );
   });
 
+  it('updateStatusWithTx updates status and creates history within provided transaction', async () => {
+    const tx: any = transactionClient(1);
+    const repository = new PrismaOrdersRepository(prismaService(tx));
+
+    await repository.updateStatusWithTx(tx, 'order-1', OrderEstado.PENDIENTE, OrderEstado.CONFIRMADO, 'confirmed');
+
+    expect(tx.order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'order-1', estado: OrderEstado.PENDIENTE },
+      data: { estado: OrderEstado.CONFIRMADO },
+    });
+    expect(tx.orderHistory.create).toHaveBeenCalledWith({
+      data: { order_id: 'order-1', estado_anterior: OrderEstado.PENDIENTE, estado_nuevo: OrderEstado.CONFIRMADO, notas: 'confirmed' },
+    });
+    expect(tx.order.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'order-1' } }));
+  });
+
+  it('updateStatusWithTx rejects stale status updates before appending inaccurate history', async () => {
+    const tx: any = transactionClient(1);
+    tx.order.updateMany.mockResolvedValue({ count: 0 });
+    const repository = new PrismaOrdersRepository(prismaService(tx));
+
+    await expect(repository.updateStatusWithTx(tx, 'order-1', OrderEstado.PENDIENTE, OrderEstado.CONFIRMADO, 'confirmed')).rejects.toThrow(
+      BadRequestException,
+    );
+
+    expect(tx.orderHistory.create).not.toHaveBeenCalled();
+    expect(tx.order.findUnique).not.toHaveBeenCalled();
+  });
+
   function createInput(now: Date = createdAt) {
     return {
       clienteId,
@@ -181,6 +223,7 @@ describe('PrismaOrdersRepository', () => {
   function prismaService(tx: TransactionClientMock): PrismaService {
     return {
       $transaction: jest.fn(async (callback: (client: TransactionClientMock) => Promise<unknown>) => callback(tx)),
+      $executeRaw: jest.fn().mockResolvedValue([]),
     } as unknown as PrismaService;
   }
 
@@ -195,6 +238,10 @@ describe('PrismaOrdersRepository', () => {
 
   function transactionClient(counterValue: number, activeCart: PrismaCartMock | null = prismaCart()): TransactionClientMock {
     return {
+      $executeRaw: jest.fn().mockResolvedValue([]),
+      $executeRawUnsafe: jest.fn().mockResolvedValue([]),
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      $queryRawUnsafe: jest.fn().mockResolvedValue([]),
       orderCounter: {
         upsert: jest.fn().mockResolvedValue({ vendedor_id: vendedorId, current_value: counterValue }),
       },
@@ -210,6 +257,25 @@ describe('PrismaOrdersRepository', () => {
       cart: {
         findFirst: jest.fn().mockResolvedValue(activeCart),
         delete: jest.fn().mockResolvedValue(prismaCart()),
+      },
+      cartItem: {
+        findMany: jest.fn().mockResolvedValue([]),
+        create: jest.fn().mockResolvedValue({}),
+        delete: jest.fn().mockResolvedValue({}),
+      },
+      orderItem: {
+        create: jest.fn().mockResolvedValue({}),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      idempotencyKey: {
+        create: jest.fn().mockResolvedValue({}),
+        findUnique: jest.fn().mockResolvedValue(null),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      orderCommandJob: {
+        create: jest.fn().mockResolvedValue({}),
+        findUnique: jest.fn().mockResolvedValue(null),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
     };
   }
@@ -247,6 +313,10 @@ describe('PrismaOrdersRepository', () => {
 });
 
 interface TransactionClientMock {
+  readonly $executeRaw: jest.Mock;
+  readonly $executeRawUnsafe: jest.Mock;
+  readonly $queryRaw: jest.Mock;
+  readonly $queryRawUnsafe: jest.Mock;
   readonly orderCounter: { readonly upsert: jest.Mock };
   readonly order: {
     readonly create: jest.Mock;
@@ -256,6 +326,10 @@ interface TransactionClientMock {
   };
   readonly orderHistory: { readonly create: jest.Mock };
   readonly cart: { readonly findFirst: jest.Mock; readonly delete: jest.Mock };
+  readonly cartItem: { readonly findMany: jest.Mock; readonly create: jest.Mock; readonly delete: jest.Mock };
+  readonly orderItem: { readonly create: jest.Mock; readonly findMany: jest.Mock };
+  readonly idempotencyKey: { readonly create: jest.Mock; readonly findUnique: jest.Mock; readonly update: jest.Mock };
+  readonly orderCommandJob: { readonly create: jest.Mock; readonly findUnique: jest.Mock; readonly updateMany: jest.Mock };
 }
 
 interface PrismaOrderItemMock {

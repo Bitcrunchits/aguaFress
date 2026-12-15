@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Controller, NotFoundException } from '@nestjs/common';
 import { UserRole, type OrderJobStatusResponse, type OrderListResponseV2, type PaginatedResponse } from '@agua/contracts';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import { TcpPayloadAdapter } from '../tcp/tcp-payload-adapter.service';
@@ -11,15 +11,20 @@ import {
   readPositiveIntQuery,
   type OrderResponse,
   type OrderResponseV2,
+  type ConfirmOrderResponseV2,
+  type ConfirmOrderOutcomeResponse,
 } from './orders.dto';
 import { OrdersService } from './orders.service';
+import { OrderConfirmationService, ConfirmResultStatus } from './order-confirmation.service';
 import { OrderCommandTrackingService } from './jobs/order-command-tracking.service';
+import { toOrderResponse } from './orders.mapper';
 
 @Controller()
 export class OrdersController {
   constructor(
     private readonly payloadAdapter: TcpPayloadAdapter,
     private readonly ordersService: OrdersService,
+    private readonly confirmationService: OrderConfirmationService,
     private readonly trackingService: OrderCommandTrackingService,
   ) {}
 
@@ -72,10 +77,25 @@ export class OrdersController {
   }
 
   @MessagePattern('orders.confirm')
-  confirm(@Payload() payload: TcpPayload): Promise<OrderResponse> {
+  async confirm(@Payload() payload: TcpPayload): Promise<ConfirmOrderResponseV2 | ConfirmOrderOutcomeResponse> {
     const user = this.payloadAdapter.requireUser(payload);
     const request = parseConfirmOrderRequest(payload.body);
-    return this.ordersService.confirm(user, request.id);
+    const result = await this.confirmationService.confirm(user, request.id, request.idempotencyKey);
+
+    // Build versioned response
+    if (result.status === ConfirmResultStatus.SUCCESS) {
+      if (!result.order) throw new ConflictException('Confirmed order result has no order');
+      return {
+        ...toOrderResponse(result.order),
+        confirmationStatus: result.status,
+      };
+    }
+
+    return {
+      status: result.status,
+      orderId: result.orderId,
+      message: result.message,
+    };
   }
 }
 

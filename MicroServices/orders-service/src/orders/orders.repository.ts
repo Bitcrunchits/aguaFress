@@ -96,6 +96,8 @@ export interface PaginatedOrders {
 export const DEFAULT_LIMIT = 20;
 export const MAX_LIMIT = 100;
 
+export const ORDERS_REPOSITORY_PORT = 'ORDERS_REPOSITORY_PORT';
+
 export interface OrdersRepository {
   createFromCart(input: CreateOrderFromCartInput): Promise<OrderRecord>;
   createOrderCommandJob(input: CreateOrderCommandJobInput): Promise<OrderCommandJobRecord>;
@@ -111,6 +113,30 @@ export interface OrdersRepository {
   updateStatus(orderId: string, previous: OrderEstado, next: OrderEstado, notes?: string): Promise<OrderRecord>;
 }
 
+/**
+ * Confirmation-specific repository operations extending the base OrdersRepository.
+ * Provides transactional status updates with idempotency key management and row locking.
+ */
+export interface ConfirmationRepository extends OrdersRepository {
+  /**
+   * Updates order status within an existing transaction, creating history record.
+   * Uses the provided transaction client instead of opening a new one.
+   */
+  updateStatusWithTx(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    previous: OrderEstado,
+    next: OrderEstado,
+    notes?: string,
+  ): Promise<OrderRecord>;
+
+  /**
+   * Finds order by ID with row-level lock (SELECT FOR UPDATE) within a transaction.
+   * Only available in ConfirmationRepository for confirmation-specific flows.
+   */
+  findByIdForUpdate(orderId: string, tx: Prisma.TransactionClient): Promise<OrderRecord | null>;
+}
+
 const ORDER_WITH_ITEMS = {
   items: true,
 } satisfies Prisma.OrderInclude;
@@ -124,7 +150,7 @@ interface DecimalLike {
 const IVA_RATE = 0.21;
 
 @Injectable()
-export class PrismaOrdersRepository implements OrdersRepository {
+export class PrismaOrdersRepository implements ConfirmationRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   async createFromCart(input: CreateOrderFromCartInput): Promise<OrderRecord> {
@@ -253,6 +279,17 @@ export class PrismaOrdersRepository implements OrdersRepository {
     return order === null ? null : mapOrder(order);
   }
 
+  async findByIdForUpdate(orderId: string, tx: Prisma.TransactionClient): Promise<OrderRecord | null> {
+    // Real PostgreSQL row lock via SELECT FOR UPDATE
+    await tx.$executeRaw`SELECT * FROM "ORDER" WHERE id = ${orderId}::uuid FOR UPDATE`;
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      include: ORDER_WITH_ITEMS,
+    });
+
+    return order === null ? null : mapOrder(order);
+  }
+
   async findMany(page: number, limit: number): Promise<PaginatedOrders> {
     const [orders, total] = await Promise.all([
       this.prisma.order.findMany({
@@ -314,30 +351,40 @@ export class PrismaOrdersRepository implements OrdersRepository {
 
   async updateStatus(orderId: string, previous: OrderEstado, next: OrderEstado, notes?: string): Promise<OrderRecord> {
     return this.prisma.$transaction(async (tx) => {
-      const updateResult = await tx.order.updateMany({
-        where: { id: orderId, estado: previous },
-        data: { estado: next },
-      });
-
-      if (updateResult.count !== 1) {
-        throw new BadRequestException('Order status changed before update');
-      }
-
-      await tx.orderHistory.create({
-        data: { order_id: orderId, estado_anterior: previous, estado_nuevo: next, notas: notes },
-      });
-
-      const order = await tx.order.findUnique({
-        where: { id: orderId },
-        include: ORDER_WITH_ITEMS,
-      });
-
-      if (order === null) {
-        throw new BadRequestException('Order was not found after status update');
-      }
-
-      return mapOrder(order);
+      return this.updateStatusWithTx(tx, orderId, previous, next, notes);
     });
+  }
+
+  async updateStatusWithTx(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+    previous: OrderEstado,
+    next: OrderEstado,
+    notes?: string,
+  ): Promise<OrderRecord> {
+    const updateResult = await tx.order.updateMany({
+      where: { id: orderId, estado: previous },
+      data: { estado: next },
+    });
+
+    if (updateResult.count !== 1) {
+      throw new BadRequestException('Order status changed before update');
+    }
+
+    await tx.orderHistory.create({
+      data: { order_id: orderId, estado_anterior: previous, estado_nuevo: next, notas: notes },
+    });
+
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      include: ORDER_WITH_ITEMS,
+    });
+
+    if (order === null) {
+      throw new BadRequestException('Order was not found after status update');
+    }
+
+    return mapOrder(order);
   }
 }
 

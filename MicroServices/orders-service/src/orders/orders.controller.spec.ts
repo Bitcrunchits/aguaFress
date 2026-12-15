@@ -4,6 +4,7 @@ import { PATTERN_METADATA } from '@nestjs/microservices/constants';
 import { MetodoPago, OrderEstado, OrderJobStatus, UserRole, type OrderListResponse } from '@agua/contracts';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
+import { OrderConfirmationService, ConfirmResultStatus } from './order-confirmation.service';
 import { TcpPayloadAdapter } from '../tcp/tcp-payload-adapter.service';
 import type { OrderResponse } from './orders.dto';
 import type { TcpPayload } from '../tcp/tcp-payload';
@@ -26,6 +27,23 @@ describe('OrdersController', () => {
     updatedAt: '2026-07-16T10:00:00.000Z',
   };
 
+  const orderRecord = {
+    id: 'order-1',
+    pedidoNumero: '000001',
+    usuarioId: 'jwt-user',
+    vendedorId: 'vendedor-1',
+    items: [],
+    totalSinIva: 0,
+    iva: 0,
+    total: 0,
+    estado: OrderEstado.PENDIENTE,
+    metodoPago: MetodoPago.CONTRA_ENTREGA,
+    direccion: { calle: 'San Martin', numero: '123', ciudad: 'Mendoza', provincia: 'Mendoza' },
+    observaciones: null,
+    createdAt: new Date('2026-07-16T10:00:00.000Z'),
+    updatedAt: new Date('2026-07-16T10:00:00.000Z'),
+  };
+
   const orderListResponse: OrderListResponse = {
     id: 'order-1',
     pedidoNumero: '000001',
@@ -34,18 +52,21 @@ describe('OrdersController', () => {
     createdAt: '2026-07-16T10:00:00.000Z',
   };
 
-  let service: jest.Mocked<Pick<OrdersService, 'create' | 'getById' | 'list' | 'updateStatus' | 'cancel' | 'confirm'>>;
+  let ordersService: jest.Mocked<Pick<OrdersService, 'create' | 'getById' | 'list' | 'updateStatus' | 'cancel'>>;
+  let confirmationService: jest.Mocked<Pick<OrderConfirmationService, 'confirm'>>;
   let trackingService: jest.Mocked<Pick<OrderCommandTrackingService, 'findByTrackingId'>>;
   let controller: OrdersController;
 
   beforeEach(async () => {
-    service = {
+    ordersService = {
       create: jest.fn().mockResolvedValue(orderResponse),
       getById: jest.fn().mockResolvedValue(orderResponse),
       list: jest.fn().mockResolvedValue({ data: [orderListResponse], pagination: { page: 1, limit: 20, total: 1, totalPages: 1 } }),
       updateStatus: jest.fn().mockResolvedValue(orderResponse),
       cancel: jest.fn().mockResolvedValue(orderResponse),
-      confirm: jest.fn().mockResolvedValue(orderResponse),
+    };
+    confirmationService = {
+      confirm: jest.fn().mockResolvedValue({ status: ConfirmResultStatus.SUCCESS, orderId: 'order-1', order: orderRecord }),
     };
     trackingService = {
       findByTrackingId: jest.fn().mockResolvedValue({
@@ -63,7 +84,12 @@ describe('OrdersController', () => {
 
     const moduleRef = await Test.createTestingModule({
       controllers: [OrdersController],
-      providers: [TcpPayloadAdapter, { provide: OrdersService, useValue: service }, { provide: OrderCommandTrackingService, useValue: trackingService }],
+      providers: [
+        TcpPayloadAdapter,
+        { provide: OrdersService, useValue: ordersService },
+        { provide: OrderConfirmationService, useValue: confirmationService },
+        { provide: OrderCommandTrackingService, useValue: trackingService },
+      ],
     }).compile();
 
     controller = moduleRef.get(OrdersController);
@@ -74,7 +100,7 @@ describe('OrdersController', () => {
 
     await expect(controller.create(payload)).resolves.toBe(orderResponse);
 
-    expect(service.create).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), {
+    expect(ordersService.create).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), {
       vendedorId: 'vendedor-1',
       metodoPago: MetodoPago.CONTRA_ENTREGA,
       direccion: orderResponse.direccion,
@@ -89,17 +115,17 @@ describe('OrdersController', () => {
     await controller.cancel(authenticatedPayload({ body: { id: 'order-1', motivo: 'customer requested' } }));
     await controller.confirm(authenticatedPayload({ body: { id: 'order-1' } }));
 
-    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 1, 20, undefined);
-    expect(service.getById).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1');
-    expect(service.updateStatus).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1', OrderEstado.EN_CAMINO, 'on route');
-    expect(service.cancel).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1', 'customer requested');
-    expect(service.confirm).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1');
+    expect(ordersService.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 1, 20, undefined);
+    expect(ordersService.getById).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1');
+    expect(ordersService.updateStatus).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1', OrderEstado.EN_CAMINO, 'on route');
+    expect(ordersService.cancel).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1', 'customer requested');
+    expect(confirmationService.confirm).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 'order-1', undefined);
   });
 
   it('passes clienteUserId query filter to list for vendedor order history', async () => {
     await controller.list(authenticatedPayload({ query: { clienteUserId: 'cliente-user-1' } }));
 
-    expect(service.list).toHaveBeenCalledWith(
+    expect(ordersService.list).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 'jwt-user' }),
       1,
       20,
@@ -110,13 +136,13 @@ describe('OrdersController', () => {
   it('lists orders with default pagination when page/limit/clienteUserId are absent', async () => {
     await controller.list(authenticatedPayload());
 
-    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 1, 20, undefined);
+    expect(ordersService.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 1, 20, undefined);
   });
 
   it('passes page and limit query values to list', async () => {
     await controller.list(authenticatedPayload({ query: { page: '3', limit: '50' } }));
 
-    expect(service.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 3, 50, undefined);
+    expect(ordersService.list).toHaveBeenCalledWith(expect.objectContaining({ userId: 'jwt-user' }), 3, 50, undefined);
   });
 
   it('rejects a non-numeric page query value', async () => {
