@@ -316,3 +316,36 @@ Default-suite parity (without `RUN_REAL_DB_TESTS`):
 - `cd MicroServices/products-service && ./node_modules/.bin/jest --runInBand` → exit 0; Test Suites: 14 passed; Tests: 121 passed, 0 failed.
 
 Owner decisions recorded: the unit B commit remains postponed until the human repairs the `opencode` binary so the `gga` pre-commit hook works again (`Primero arreglo gga, después commit`). GitHub remote and the recovery stash `6b9a386e4f220c32160de7b34296d558388b6284` remain untouched. R1–R8 remain open; R1 products fresh-DB migration evidence failed, and real-DB order confirmation is RED on the missing UUID cast.
+
+### L05 — 2026-12-14 — unit C continuation: UUID cast fix, migration repair, RED→GREEN
+
+Coordinator widened unit C allowed edit surfaces to include `orders.repository.ts` and the products baseline migration (plus the existing spec/test-support/ODD paths). No other files were touched; no commit, push, or stash operation.
+
+Production defect and fix:
+- `MicroServices/orders-service/src/orders/orders.repository.ts:282` (`findByIdForUpdate`) changed `WHERE id = ${orderId} FOR UPDATE` to `WHERE id = ${orderId}::uuid FOR UPDATE` — minimal parameter cast for the real PostgreSQL UUID column. Scanned the whole repository file for raw queries: this was the only `$executeRaw`/`$queryRaw` occurrence, so no other query needed a UUID cast.
+
+Products migration chain repair:
+- `MicroServices/products-service/prisma/migrations/0000_baseline/migration.sql` no longer defines `porcentaje_iva`/`porcentaje_impuestos` in `PRODUCTO`; those two columns remain supplied by `0001_add_impuestos`. The live dev DB `agua_products` was read-only/untouched.
+- Dropped and recreated only the disposable DB: `docker compose exec -T postgres psql -U postgres -c 'DROP DATABASE agua_products_test'` → `DROP DATABASE`; `... -c 'CREATE DATABASE agua_products_test'` → `CREATE DATABASE`.
+- `cd MicroServices/products-service && DATABASE_URL='postgresql://postgres:postgres@localhost:5433/agua_products_test' npx prisma migrate deploy` → exit 0; applied all 3 migrations cleanly (`0000_baseline`, `0001_add_impuestos`, `20261212143200_add_stock_adjustment_receipt`). Read-only table check: `CATEGORIA,MARCA,PRODUCTO,STOCK_ADJUSTMENT_RECEIPT,_prisma_migrations`.
+
+RED → GREEN evidence:
+- RED (pre-fix, L04): `RUN_REAL_DB_TESTS=1 ... jest ... src/confirmation.real.integration.spec.ts` → 6 failed / 2 passed / 8 total, all 6 on Prisma error 42883 `operator does not exist: uuid = text`.
+- GREEN (post-fix): same command → exit 0; Test Suites: 1 passed; Tests: 8 passed, 8 total. Covers success/IDEMPOTENCY_KEY CONFIRMED, same-key replay, active-order fence second-key IN_PROGRESS, 409 FAILED release, AMBIGUOUS timeout fence, COMPENSATED stable compensation key, COMPENSATION_AMBIGUOUS, and foreign-vendor rejection. Cleanup left `agua_orders_test` with `ORDER` count 0 and `IDEMPOTENCY_KEY` count 0.
+
+Parity (without `RUN_REAL_DB_TESTS`):
+- `cd MicroServices/orders-service && ./node_modules/.bin/jest --runInBand` → exit 0; 1 skipped, 19 passed (19/20 suites); 8 skipped, 206 passed, 214 total.
+- `cd MicroServices/products-service && ./node_modules/.bin/jest --runInBand` → exit 0; 14 suites passed; 121 tests passed.
+
+Unit B commit note: unit B was committed as `3502d2e` with the `gga` hook active (`opencode` binary restored via symlink; hook passed with no matching reviewable file types in that slice). GitHub remote and recovery stash `6b9a386e4f220c32160de7b34296d558388b6284` remain untouched.
+
+### L06 — 2026-12-14 — unit C follow-up: gga review findings on test slice
+
+- Dead-code finding (REAL, fixed): `MicroServices/orders-service/src/test-support/test-database.ts:2` exported `PRODUCTS_TEST_DATABASE_NAME` with no references anywhere. Removed it. Grepped every export in both `test-support/` files across `MicroServices/orders-service/src`: no other truly unreferenced export was found (remaining exports are referenced internally or imported by the spec).
+- False positive (documented, no change): reviewer claimed `products/product-catalog.port.ts` did not export the symbols imported by the spec. Verified false: the staged index version contains the exports (11 added lines; `git diff --cached HEAD`), while the reviewer received no content for that file. Spec imports and the port file were left untouched.
+- Review model notes: two 401 failures (`openai/gpt-6-sol`, `nvidia/nemotron-3-ultra` failed auth); `opencode-go/kimi-k3.1-pro` produced the review. Nonblocking follow-up flagged by that review: deprecated `GoogleLoginRequest`/`GoogleLoginResponse` in `packages/contracts/src/dto/auth.dto.ts` to be removed someday (outside unit C scope).
+- Re-verification after removal:
+  - `cd MicroServices/orders-service && RUN_REAL_DB_TESTS=1 DATABASE_URL='postgresql://postgres:postgres@localhost:5433/agua_orders_test' ./node_modules/.bin/jest --runInBand src/confirmation.real.integration.spec.ts` → exit 0; 1 suite passed; 8 tests passed / 8 total.
+  - `cd MicroServices/orders-service && ./node_modules/.bin/jest --runInBand` → exit 0; 1 skipped, 19 passed (19/20 suites); 8 skipped, 206 passed, 214 total.
+  - `cd MicroServices/products-service && ./node_modules/.bin/jest --runInBand` → exit 0; 14 suites passed; 121 tests passed.
+- No commit/push; disposable DBs unchanged; recovery stash untouched.
