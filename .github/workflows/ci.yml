@@ -97,6 +97,10 @@ jobs:
       - name: Build contracts
         run: npx -y pnpm@12.3.4 --filter @agua/contracts build
 
+      - name: Generate Prisma client
+        working-directory: MicroServices/${{ matrix.service }}
+        run: if [ -f prisma/schema.prisma ]; then npx prisma generate; fi
+
       - name: Build ${{ matrix.service }}
         run: npx -y pnpm@12.3.4 --filter @agua/${{ matrix.service }} build
 
