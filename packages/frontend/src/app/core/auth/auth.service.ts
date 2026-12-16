@@ -13,6 +13,8 @@ import {
   throwError,
 } from 'rxjs';
 import type {
+  AcceptInvitationRequest,
+  AcceptInvitationResponse,
   ChangePasswordRequest,
   ChangePasswordResponse,
   LoginRequest,
@@ -163,6 +165,27 @@ export class AuthService {
     const headers: Record<string, string> =
       session !== null ? { Authorization: `Bearer ${session.token}` } : {};
     return this.http.post<ChangePasswordResponse>(`${AUTH_URL}/change-password`, body, {
+      headers,
+    });
+  }
+
+  /**
+   * Existing cliente accepts a vendor invitation against the gateway
+   * `auth.accept-invitation` action. The backend derives the acting cliente
+   * from the JWT, so only the invitation token travels in the body — never an
+   * identity. Like `changePassword`, the endpoint lives under the auth path
+   * the interceptor skips, so the bearer header is set explicitly here.
+   *
+   * The response is the cliente's updated provider list; the session is left
+   * untouched because accepting an invitation adds a provider, it does not
+   * re-authenticate.
+   */
+  acceptInvitation(token: string): Observable<AcceptInvitationResponse> {
+    const session = this.sessionStorage.session;
+    const headers: Record<string, string> =
+      session !== null ? { Authorization: `Bearer ${session.token}` } : {};
+    const body: AcceptInvitationRequest = { token };
+    return this.http.post<AcceptInvitationResponse>(`${AUTH_URL}/accept-invitation`, body, {
       headers,
     });
   }

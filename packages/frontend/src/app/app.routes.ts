@@ -23,8 +23,11 @@ export const routes: Routes = [
       ),
   },
   {
+    // Deliberately not guest-guarded: a signed-in cliente opening an
+    // invitation link must stay on this page to accept the invitation for the
+    // inviting vendor (add-provider mode), while anonymous visitors still get
+    // the public client registration form.
     path: 'invite/:token',
-    canActivate: [guestGuard],
     loadComponent: () =>
       import('./features/auth/invite-page/invite-page').then((module) => module.InvitePage),
   },

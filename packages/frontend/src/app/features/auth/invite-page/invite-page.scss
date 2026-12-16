@@ -44,6 +44,17 @@
   color: var(--agua-text-secondary);
 }
 
+.invite-card__session {
+  margin: 0 0 24px;
+  color: var(--agua-text-secondary);
+  font-size: 0.9rem;
+}
+
+.invite-add-provider {
+  display: grid;
+  gap: 16px;
+}
+
 .invite-card__link {
   display: inline-block;
   color: var(--agua-primary-dark);

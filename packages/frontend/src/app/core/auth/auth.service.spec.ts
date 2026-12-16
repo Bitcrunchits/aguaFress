@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import {
   UserRole,
+  type AcceptInvitationResponse,
   type ChangePasswordRequest,
   type ChangePasswordResponse,
   type LoginResponse,
@@ -21,6 +22,7 @@ const REGISTER_URL = `${API_V1}/auth/register`;
 const REFRESH_URL = `${API_V1}/auth/refresh`;
 const LOGOUT_URL = `${API_V1}/auth/logout`;
 const CHANGE_PASSWORD_URL = `${API_V1}/auth/change-password`;
+const ACCEPT_INVITATION_URL = `${API_V1}/auth/accept-invitation`;
 const PROFILE_URL = `${API_V1}/users/profile`;
 
 const SESSION: LoginResponse = {
@@ -197,6 +199,38 @@ describe('AuthService', () => {
     const request = httpMock.expectOne(CHANGE_PASSWORD_URL);
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual(body);
+    expect(request.request.headers.get('Authorization')).toBe('Bearer access-token-2');
+    request.flush(response);
+
+    expect(result).toEqual(response);
+  });
+
+  it('posts the invitation token with the bearer token from the session', () => {
+    seedStoredSession();
+    const auth = TestBed.inject(AuthService);
+    httpMock.expectOne(REFRESH_URL).flush({ token: 'access-token-2' });
+    httpMock.expectOne(PROFILE_URL).flush(PROFILE);
+
+    const response: AcceptInvitationResponse = {
+      providers: [
+        {
+          id: 'vendedor-1',
+          nombre: 'Ana',
+          apellido: 'Gómez',
+          empresa: 'Agua SA',
+          isDefault: true,
+        },
+      ],
+      defaultVendedorId: 'vendedor-1',
+      requiresSelection: false,
+    };
+    let result: AcceptInvitationResponse | undefined;
+
+    auth.acceptInvitation('TOKEN-1').subscribe((accepted) => (result = accepted));
+
+    const request = httpMock.expectOne(ACCEPT_INVITATION_URL);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ token: 'TOKEN-1' });
     expect(request.request.headers.get('Authorization')).toBe('Bearer access-token-2');
     request.flush(response);
 

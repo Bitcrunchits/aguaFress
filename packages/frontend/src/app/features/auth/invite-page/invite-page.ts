@@ -28,6 +28,17 @@ const EXPIRED_TOKEN_ERROR =
   'El enlace de invitación expiró. Solicita un nuevo enlace a tu proveedor.';
 const AUTO_LOGIN_ERROR =
   'Tu cuenta fue creada, pero no pudimos iniciar sesión automáticamente. Vuelve al inicio de sesión e ingresa con tu correo y contraseña.';
+const ADD_PROVIDER_GENERIC_ERROR =
+  'No pudimos agregar el proveedor. Inténtalo de nuevo en unos segundos.';
+const VENDOR_INACTIVE_ERROR =
+  'El proveedor no está habilitado para recibir nuevos clientes. Contacta a tu proveedor.';
+
+/**
+ * What the invite link is used for: a brand-new visitor registers a client
+ * account, while an already signed-in cliente only adds the inviting vendor
+ * to their provider list (never re-registering or losing their data).
+ */
+export type InviteMode = 'register' | 'add-provider';
 
 /** Group validator: the confirmation must equal the email field. */
 function emailsMatch(group: AbstractControl): ValidationErrors | null {
@@ -74,6 +85,11 @@ interface DireccionFormValue {
  * the route, registers via `auth.register-client`, then auto-logs-in with the
  * same credentials and lands the client on their home. A missing/invalid/used
  * or expired token drives a terminal state with no re-submit.
+ *
+ * A visitor who already holds a validated CLIENTE session switches to the
+ * add-provider mode: the same link is accepted through
+ * `auth.accept-invitation`, which adds the inviting vendor to their provider
+ * list without touching their account, and then lands them on their home.
  */
 @Component({
   selector: 'app-invite-page',
@@ -117,12 +133,23 @@ export class InvitePage implements OnInit {
   readonly submitting = signal(false);
   readonly errorMessage = signal<string | null>(null);
 
+  /** Registration for new visitors, provider addition for a signed-in cliente. */
+  readonly mode = signal<InviteMode>('register');
+  /** Email of the signed-in cliente, shown as context in the add-provider mode. */
+  readonly sessionEmail = signal<string | null>(null);
+
   ngOnInit(): void {
     const token = this.route.snapshot.paramMap.get('token');
     if (token !== null && token.trim() !== '') {
       this.token.set(token);
     } else {
       this.tokenError.set(INVALID_TOKEN_ERROR);
+    }
+
+    const session = this.authService.currentSession ?? null;
+    if (session !== null && session.user.role === UserRole.CLIENTE) {
+      this.mode.set('add-provider');
+      this.sessionEmail.set(session.user.email);
     }
   }
 
@@ -182,6 +209,26 @@ export class InvitePage implements OnInit {
 
   private get direccion() {
     return this.form.controls.direccionEntrega;
+  }
+
+  /** Accepts the invitation for the signed-in cliente and adds the provider. */
+  addProvider(): void {
+    const token = this.token();
+    if (token === null) {
+      this.tokenError.set(INVALID_TOKEN_ERROR);
+      return;
+    }
+
+    this.submitting.set(true);
+    this.errorMessage.set(null);
+
+    this.authService.acceptInvitation(token).subscribe({
+      next: () => {
+        this.submitting.set(false);
+        void this.router.navigate([ROLE_HOME_PATHS[UserRole.CLIENTE]]);
+      },
+      error: (error: unknown) => this.handleAcceptInvitationError(error),
+    });
   }
 
   submit(): void {
@@ -284,6 +331,44 @@ export class InvitePage implements OnInit {
       }
     }
     this.errorMessage.set(GENERIC_ERROR);
+  }
+
+  /**
+   * Error mapping for the add-provider mode. The invitation states are the
+   * same terminal ones as the registration flow; an inactive vendor keeps the
+   * page usable with a clear message instead of a terminal state.
+   */
+  private handleAcceptInvitationError(error: unknown): void {
+    this.submitting.set(false);
+    if (!(error instanceof HttpErrorResponse)) {
+      this.errorMessage.set(ADD_PROVIDER_GENERIC_ERROR);
+      return;
+    }
+    if (error.status === 0) {
+      this.errorMessage.set(NETWORK_ERROR);
+      return;
+    }
+
+    const message = readServerMessage(error);
+    if (error.status === 404) {
+      this.tokenError.set(INVALID_TOKEN_ERROR);
+      return;
+    }
+    if (error.status === 400) {
+      if (/expir/i.test(message)) {
+        this.tokenError.set(EXPIRED_TOKEN_ERROR);
+        return;
+      }
+      if (/ya fue utilizado|already used/i.test(message)) {
+        this.tokenError.set(USED_TOKEN_ERROR);
+        return;
+      }
+    }
+    if (error.status === 403) {
+      this.errorMessage.set(VENDOR_INACTIVE_ERROR);
+      return;
+    }
+    this.errorMessage.set(ADD_PROVIDER_GENERIC_ERROR);
   }
 
   private isInvalidAndInteracted(control: AbstractControl): boolean {

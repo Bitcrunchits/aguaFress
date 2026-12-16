@@ -4,12 +4,44 @@
   </div>
   <section class="invite-card" aria-labelledby="invite-title">
     <p class="invite-card__eyebrow">AguaFress</p>
-    <h1 id="invite-title">Crear cuenta de cliente</h1>
+    <h1 id="invite-title">
+      @if (mode() === 'add-provider') {
+        Agregar proveedor
+      } @else {
+        Crear cuenta de cliente
+      }
+    </h1>
 
     @if (tokenError(); as message) {
       <div class="invite-card__terminal" role="alert">
         <p class="invite-card__terminal-message">{{ message }}</p>
         <a class="invite-card__link" href="/auth/login">Volver al inicio de sesión</a>
+      </div>
+    } @else if (mode() === 'add-provider') {
+      <p class="invite-card__help">
+        Ya tienes una cuenta iniciada. Al aceptar la invitación, sumaremos a tu proveedor a tu
+        lista de proveedores sin modificar tus datos.
+      </p>
+
+      @if (sessionEmail(); as email) {
+        <p class="invite-card__session">Sesión iniciada como {{ email }}.</p>
+      }
+
+      <div class="invite-add-provider">
+        @if (errorMessage(); as message) {
+          <p class="invite-form__error" role="alert">{{ message }}</p>
+        }
+
+        <button
+          pButton
+          type="button"
+          class="invite-form__submit invite-add-provider__submit"
+          label="Agregar proveedor"
+          icon="pi pi-plus"
+          [loading]="submitting()"
+          [disabled]="submitting()"
+          (click)="addProvider()"
+        ></button>
       </div>
     } @else {
       <p class="invite-card__help">Completa tus datos para unirte a tu proveedor de agua.</p>
