@@ -11,5 +11,9 @@
     "build:contracts": "pnpm --filter @agua/contracts build",
     "build": "pnpm run build:contracts",
     "seed:test": "pnpm --filter @agua/usuario-service seed:test"
+  },
+  "devDependencies": {
+    "@commitlint/config-conventional": "^21.3.0",
+    "commitlint": "^21.3.0"
   }
 }
