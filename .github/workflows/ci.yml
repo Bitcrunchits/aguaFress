@@ -1,0 +1,105 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # TODO: pin actions to full commit SHAs (tag pins below until SHAs are resolved).
+  commitlint:
+    name: Commitlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4 # TODO: pin to SHA
+        with:
+          fetch-depth: 0
+
+      - name: Enable Corepack and prepare pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.3.4 --activate
+
+      - uses: actions/setup-node@v4 # TODO: pin to SHA
+        with:
+          node-version: 22.x
+          cache: pnpm
+
+      - name: Install commitlint
+        run: npx -y pnpm@12.3.4 install --frozen-lockfile --ignore-scripts
+
+      - name: Lint commit messages
+        shell: bash
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "$PR_TITLE" | npx commitlint
+            exit 0
+          fi
+
+          before="${{ github.event.before }}"
+          if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+            if git rev-parse HEAD^ >/dev/null 2>&1; then
+              before="$(git rev-parse HEAD^)"
+            else
+              before=""
+            fi
+          fi
+
+          if [ -z "$before" ]; then
+            echo "No previous commit available; linting HEAD commit message only"
+            git log -1 --format=%B | npx commitlint
+          else
+            echo "Linting commit range ${before}..HEAD"
+            npx commitlint --from "$before" --to HEAD --verbose
+          fi
+
+  backend:
+    name: Backend (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - usuario-service
+          - orders-service
+          - products-service
+          - entregas-service
+          - notifications-service
+          - gateway
+    steps:
+      - uses: actions/checkout@v4 # TODO: pin to SHA
+
+      - name: Enable Corepack and prepare pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@12.3.4 --activate
+
+      - uses: actions/setup-node@v4 # TODO: pin to SHA
+        with:
+          node-version: 22.x
+          cache: pnpm
+
+      - name: Install workspace dependencies
+        run: npx -y pnpm@12.3.4 install --frozen-lockfile
+
+      - name: Build contracts
+        run: npx -y pnpm@12.3.4 --filter @agua/contracts build
+
+      - name: Build ${{ matrix.service }}
+        run: npx -y pnpm@12.3.4 --filter @agua/${{ matrix.service }} build
+
+      - name: Test ${{ matrix.service }} (mock suite)
+        working-directory: MicroServices/${{ matrix.service }}
+        run: npx jest --runInBand
