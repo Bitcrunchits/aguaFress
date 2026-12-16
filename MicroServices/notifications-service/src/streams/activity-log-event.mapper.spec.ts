@@ -56,7 +56,7 @@ describe('mapEventToActivityLogCreate', () => {
     {
       name: 'ProductUpdated',
       streamName: 'products.events',
-      event: { type: 'ProductUpdated', timestamp: '2026-07-20T12:00:00.000Z', productId: 'product-1', vendedorId: 'vendedor-1', nombre: 'Agua 20L', precioFinal: 1200, stock: 7 },
+      event: { type: 'ProductUpdated', timestamp: '2026-07-20T12:00:00.000Z', productId: 'product-1', vendedorId: 'vendedor-1', nombre: 'Agua 20L', precioFinal: 1200, stock: 7, activo: true },
       expected: entityExpected(ActivityLogSource.PRODUCTS_SERVICE, ActivityLogAction.PRODUCT_UPDATED, 'PRODUCT', 'product-1', 'vendedor-1', 'ProductUpdated', 'products.events'),
     },
     {
@@ -80,19 +80,19 @@ describe('mapEventToActivityLogCreate', () => {
     {
       name: 'DeliveryStarted',
       streamName: 'deliveries.events',
-      event: { type: 'DeliveryStarted', timestamp: '2026-07-20T12:00:00.000Z', deliveryId: 'delivery-1', orderId: 'order-3', vendedorId: 'vendedor-5' },
+      event: { type: 'DeliveryStarted', timestamp: '2026-07-20T12:00:00.000Z', deliveryId: 'delivery-1', orderId: 'order-3', vendedorId: 'vendedor-5', clienteId: 'cliente-3', actorUserId: 'user-1' },
       expected: entityExpected(ActivityLogSource.ENTREGAS_SERVICE, ActivityLogAction.DELIVERY_STARTED, 'DELIVERY', 'delivery-1', 'vendedor-5', 'DeliveryStarted', 'deliveries.events'),
     },
     {
       name: 'DeliveryCompleted',
       streamName: 'deliveries.events',
-      event: { type: 'DeliveryCompleted', timestamp: '2026-07-20T12:00:00.000Z', deliveryId: 'delivery-2', orderId: 'order-4', vendedorId: 'vendedor-6' },
+      event: { type: 'DeliveryCompleted', timestamp: '2026-07-20T12:00:00.000Z', deliveryId: 'delivery-2', orderId: 'order-4', vendedorId: 'vendedor-6', clienteId: 'cliente-4', actorUserId: 'user-2' },
       expected: entityExpected(ActivityLogSource.ENTREGAS_SERVICE, ActivityLogAction.DELIVERY_COMPLETED, 'DELIVERY', 'delivery-2', 'vendedor-6', 'DeliveryCompleted', 'deliveries.events'),
     },
     {
       name: 'DeliveryStatusChanged',
       streamName: 'deliveries.events',
-      event: { type: 'DeliveryStatusChanged', timestamp: '2026-07-20T12:00:00.000Z', deliveryId: 'delivery-3', orderId: 'order-5', estadoAnterior: DeliveryEstado.PENDIENTE, estadoNuevo: DeliveryEstado.EN_CAMINO },
+      event: { type: 'DeliveryStatusChanged', timestamp: '2026-07-20T12:00:00.000Z', deliveryId: 'delivery-3', orderId: 'order-5', estadoAnterior: DeliveryEstado.PENDIENTE, estadoNuevo: DeliveryEstado.EN_CAMINO, actorUserId: 'user-1' },
       expected: statusChangeExpected(ActivityLogSource.ENTREGAS_SERVICE, ActivityLogAction.DELIVERY_STATUS_CHANGED, 'DELIVERY', 'delivery-3', 'DeliveryStatusChanged', 'deliveries.events'),
     },
   ])('maps $name events through the supported Redis stream branch', ({ event, streamName, expected }) => {
